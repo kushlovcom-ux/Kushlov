@@ -37,7 +37,7 @@ function hash(nonce: string, code: string) {
     .update('sms:' + nonce + ':' + code)
     .digest('hex');
 }
-async function send(phone: string, code: string) {
+function smsConfig() {
   const {
     SMS_API_URL: url,
     SMS_USERNAME: user,
@@ -46,8 +46,31 @@ async function send(phone: string, code: string) {
     SMS_ACCOUNT_USAGE_TYPE_ID: accusage,
     SMS_LOGIN_TEMPLATE: template,
   } = process.env;
-  if (!url || !user || !key || !senderid || !accusage || !template?.includes('{otp}'))
-    throw new ApiError(503, 'SMS login is not configured');
+  if (!url || !user || !key || !senderid || !accusage || !template?.includes('{otp}')) {
+    const missing = Object.entries({
+      url,
+      user,
+      key,
+      senderid,
+      accusage,
+      template: template?.includes('{otp}'),
+    })
+      .filter(([, value]) => !value)
+      .map(([name]) => name);
+    console.error('SMS configuration missing or invalid', missing.join(','));
+    return null;
+  }
+  return { url, user, key, senderid, accusage, template };
+}
+export function smsConfigured() {
+  return Boolean(smsConfig());
+}
+async function send(
+  phone: string,
+  code: string,
+  config: NonNullable<ReturnType<typeof smsConfig>>,
+) {
+  const { url, user, key, senderid, accusage, template } = config;
   try {
     const endpoint = new URL(url);
     if (endpoint.protocol !== 'https:') throw Error();
@@ -91,6 +114,8 @@ function duplicate(e: unknown) {
 }
 export async function requestSms(value: unknown, owner?: string) {
   const phone = phoneOf(value);
+  const config = smsConfig();
+  if (!config) throw new ApiError(503, 'SMS login is temporarily unavailable');
   await indexes();
   const link = await User.findOne({ verifiedPhone: phone }).select('_id');
   if (owner && link && String(link._id) !== owner)
@@ -118,7 +143,7 @@ export async function requestSms(value: unknown, owner?: string) {
     if (duplicate(e)) throw new ApiError(429, 'Wait a minute before requesting another code');
     throw e;
   }
-  await send(phone, code);
+  await send(phone, code, config);
   await codes.updateOne({ _id: phone, nonce }, { $set: { digest: hash(nonce, code) } });
 }
 export async function verifySms(value: unknown, code: unknown, owner?: string) {

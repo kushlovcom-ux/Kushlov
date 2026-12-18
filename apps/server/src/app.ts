@@ -10,6 +10,7 @@ import { logger } from './config/logger';
 import { globalLimiter } from './middleware/rateLimit';
 import { errorHandler, notFound } from './middleware/error';
 import { apiRouter } from './routes';
+import { smsConfigured } from './modules/auth/sms';
 import { ensureSeed } from './seed';
 
 let vercelDbReady: Promise<void> | null = null;
@@ -52,7 +53,7 @@ export function createApp(): Application {
 
   // Public probes — work even if MongoDB is unreachable (helps Vercel debugging).
   app.get('/health', (_req: Request, res: Response) =>
-    res.json({ success: true, data: { status: 'ok', uptime: process.uptime() } }),
+    res.json({ success: true, data: { status: 'ok', uptime: process.uptime(), smsConfigured: smsConfigured() } }),
   );
 
   app.get('/', (req: Request, res: Response) => {
