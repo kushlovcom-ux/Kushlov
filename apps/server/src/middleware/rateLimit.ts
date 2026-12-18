@@ -323,6 +323,12 @@ export const globalLimiter = buildLimiter({
 });
 
 /** Login / Google OAuth — brute-force protection. */
+export const smsLimiter = buildLimiter({
+  name: 'sms-send',
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  keyGenerator: ipOnlyKey,
+});
 export const loginLimiter = buildLimiter({
   name: 'login',
   windowMs: 15 * 60 * 1000,

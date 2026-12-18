@@ -38,6 +38,8 @@ let refreshPromise: Promise<string | null> | null = null;
 function isAuthCredentialUrl(url = ''): boolean {
   return (
     url.includes('/auth/google') ||
+    url.includes('/auth/sms/request') ||
+    url.includes('/auth/sms/verify') ||
     url.includes('/auth/login') ||
     url.includes('/auth/register') ||
     url.includes('/auth/refresh')

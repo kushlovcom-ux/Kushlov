@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   loginLimiter,
+  smsLimiter,
   registerLimiter,
   passwordResetLimiter,
   refreshLimiter,
@@ -18,6 +19,10 @@ import {
 } from './auth.validation';
 
 const router = Router();
+router.post('/sms/request', smsLimiter, ctrl.smsRequest);
+router.post('/sms/verify', loginLimiter, ctrl.smsVerify);
+router.post('/sms/link/request', authenticate, smsLimiter, ctrl.smsRequest);
+router.post('/sms/link/verify', authenticate, loginLimiter, ctrl.smsVerify);
 
 router.post(
   '/register',

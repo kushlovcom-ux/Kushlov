@@ -16,6 +16,8 @@ export const api = axios.create({
 function isAuthCredentialUrl(url: string): boolean {
   return (
     url.includes('/auth/google') ||
+    url.includes('/auth/sms/request') ||
+    url.includes('/auth/sms/verify') ||
     url.includes('/auth/login') ||
     url.includes('/auth/register') ||
     url.includes('/auth/refresh')

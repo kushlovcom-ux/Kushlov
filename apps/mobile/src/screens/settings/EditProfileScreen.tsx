@@ -8,6 +8,7 @@ import { CountrySelect } from '@/components/ui/CountrySelect';
 import { Input } from '@/components/ui/Input';
 import { Text } from '@/components/ui/Text';
 import { Header } from '@/components/common/Header';
+import {SmsLogin} from '@/components/SmsLogin';
 import { Screen } from '@/components/common/Screen';
 import { usersApi } from '@/api/users';
 import { getErrorMessage } from '@/api/client';
@@ -73,6 +74,7 @@ export function EditProfileScreen({ navigation }: Props) {
       <Button title="Change Your Profile" variant="primary" onPress={uploadAvatar} fullWidth />
       <View style={{ height: spacing.lg }} />
       <Input label="Display name" value={displayName} onChangeText={setDisplayName} />
+      <SmsLogin link />
       <View style={{ height: spacing.md }} />
       <CountrySelect label="Country" value={country} onChange={setCountry} />
       <Text muted variant="caption" style={{ marginTop: 6 }}>

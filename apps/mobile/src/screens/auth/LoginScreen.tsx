@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import {SmsLogin} from '@/components/SmsLogin';
 import {
   Alert,
   Image,
@@ -123,6 +124,7 @@ export function LoginScreen({ navigation }: Props) {
               </Text>
             </Pressable>
             <Button title="Log in" onPress={submit} loading={isLoggingIn} fullWidth size="lg" />
+            <SmsLogin />
           </View>
 
           <Pressable onPress={() => navigation.navigate('Register')} style={styles.footer}>

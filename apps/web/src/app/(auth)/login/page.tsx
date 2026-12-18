@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import {SmsLogin} from '@/components/auth/sms-login';
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
@@ -90,6 +91,7 @@ export default function LoginPage() {
           Log in
         </Button>
       </form>
+      <SmsLogin />
 
       <div className="relative my-6">
         <div className="absolute inset-0 flex items-center">

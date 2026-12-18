@@ -7,7 +7,8 @@ export interface IUser extends Document {
   username: string;
   displayName: string;
   password?: string;
-  authProvider: 'local' | 'google';
+  authProvider: 'local' | 'google' | 'sms';
+  verifiedPhone?: string;
   firebaseUid?: string;
   emailVerified: boolean;
   role: Role;
@@ -101,10 +102,11 @@ const userSchema = new Schema<IUser>(
       type: String,
       select: false,
       required: function requiredPassword(this: IUser) {
-        return !this.firebaseUid;
+        return !this.firebaseUid && this.authProvider !== 'sms';
       },
     },
-    authProvider: { type: String, enum: ['local', 'google'], default: 'local' },
+    verifiedPhone: { type: String, select: false, unique: true, sparse: true },
+    authProvider: { type: String, enum: ['local', 'google', 'sms'], default: 'local' },
     firebaseUid: { type: String, unique: true, sparse: true, index: true },
     emailVerified: { type: Boolean, default: false },
     role: { type: String, enum: Object.values(Role), default: Role.User, index: true },
@@ -189,8 +191,7 @@ export function getPremiumAvatar(seed?: string, id?: string): string {
 userSchema.methods.toPublic = function toPublic() {
   const u = this as IUser;
   const ONLINE_MS = 90_000;
-  const recentlySeen =
-    !!u.lastSeenAt && Date.now() - new Date(u.lastSeenAt).getTime() < ONLINE_MS;
+  const recentlySeen = !!u.lastSeenAt && Date.now() - new Date(u.lastSeenAt).getTime() < ONLINE_MS;
   return {
     id: u._id.toString(),
     email: u.email,
@@ -218,7 +219,9 @@ userSchema.methods.toPublic = function toPublic() {
     popularSortOrder: u.popularSortOrder ?? 0,
     isSubadmin: Boolean(u.isSubadmin) && u.role !== Role.Admin,
     adminSections:
-      u.isSubadmin && u.role !== Role.Admin ? uniqueAdminSections((u.adminSections ?? []) as string[]) : [],
+      u.isSubadmin && u.role !== Role.Admin
+        ? uniqueAdminSections((u.adminSections ?? []) as string[])
+        : [],
     lastSeenAt: u.lastSeenAt?.toISOString(),
     lastLiveAt: u.lastLiveAt?.toISOString(),
     createdAt: u.createdAt?.toISOString(),

@@ -34,8 +34,10 @@ export function useLogin() {
   const setAuth = useAuthStore((s) => s.setAuth);
   const router = useRouter();
   return useMutation({
-    mutationFn: async (payload: { email: string; password: string }) => {
-      const res = await api.post('/auth/login', payload);
+    mutationFn: async (
+      payload: { email: string; password: string } | { phone: string; code: string },
+    ) => {
+      const res = await api.post('phone' in payload ? '/auth/sms/verify' : '/auth/login', payload);
       return res.data.data as AuthResult;
     },
     onSuccess: (data) => {
@@ -76,7 +78,9 @@ export function useGoogleLogin() {
         return;
       }
       if (code === 'auth/unauthorized-domain') {
-        toast.error('This domain is not authorized for Google sign-in. Add it in Firebase Authentication → Settings → Authorized domains.');
+        toast.error(
+          'This domain is not authorized for Google sign-in. Add it in Firebase Authentication → Settings → Authorized domains.',
+        );
         return;
       }
       if (code === 'auth/popup-blocked') {
@@ -117,7 +121,9 @@ export function useRegister() {
     onSuccess: (data) => {
       setAuth(data.user, data.accessToken, data.refreshToken);
       const isHost = data.accountType === 'host' || data.user.role === 'host';
-      toast.success(isHost ? 'Host account created! Complete verification next.' : 'Account created 🎉');
+      toast.success(
+        isHost ? 'Host account created! Complete verification next.' : 'Account created 🎉',
+      );
       router.push(isHost ? '/become-host' : '/discover');
     },
     onError: (err) => toast.error(apiError(err)),

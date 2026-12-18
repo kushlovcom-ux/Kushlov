@@ -2,6 +2,7 @@
 
 import { useRef, useState, useEffect } from 'react';
 import Link from 'next/link';
+import {SmsLogin} from '@/components/auth/sms-login';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Camera, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -62,6 +63,7 @@ export default function ProfilePage() {
   return (
     <div>
       <PageHeader title="My Profile" subtitle="Manage how others see you" />
+      <SmsLogin link />
       <div className="mx-auto max-w-xl space-y-6 p-6">
         <div className="flex items-center gap-5">
           <button className="relative" onClick={() => fileRef.current?.click()}>

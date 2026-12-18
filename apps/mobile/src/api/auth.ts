@@ -12,10 +12,12 @@ export type RegisterInput = {
   avatar: { uri: string; type?: string; name?: string };
 };
 
-export type LoginInput = {
-  email: string;
-  password: string;
-};
+export type LoginInput =
+  | { phone: string; code: string }
+  | {
+      email: string;
+      password: string;
+    };
 
 export const authApi = {
   register: (body: RegisterInput) => {
@@ -37,7 +39,8 @@ export const authApi = {
       timeout: 60_000,
     });
   },
-  login: (body: LoginInput) => apiPost<AuthPayload>('/auth/login', body),
+  login: (body: LoginInput) =>
+    apiPost<AuthPayload>('phone' in body ? '/auth/sms/verify' : '/auth/login', body),
   google: (body: { idToken: string; country?: string }) =>
     apiPost<AuthPayload>('/auth/google', body),
   refresh: (refreshToken: string) =>
@@ -46,8 +49,7 @@ export const authApi = {
     }),
   logout: () => apiPost<{ ok: boolean }>('/auth/logout'),
   me: () => apiGet<PublicUser>('/auth/me'),
-  forgotPassword: (email: string) =>
-    apiPost<{ ok: boolean }>('/auth/forgot-password', { email }),
+  forgotPassword: (email: string) => apiPost<{ ok: boolean }>('/auth/forgot-password', { email }),
   resetPassword: (token: string, password: string) =>
     apiPost<{ ok: boolean }>('/auth/reset-password', { token, password }),
 };

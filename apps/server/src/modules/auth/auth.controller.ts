@@ -5,17 +5,8 @@ import { User, Profile } from '../../models';
 import { ApiError } from '../../utils/ApiError';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { ok, created } from '../../utils/response';
-import {
-  signAccessToken,
-  signRefreshToken,
-  verifyRefreshToken,
-} from '../../utils/jwt';
-import {
-  comparePassword,
-  createResetToken,
-  hashPassword,
-  hashToken,
-} from '../../utils/password';
+import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../../utils/jwt';
+import { comparePassword, createResetToken, hashPassword, hashToken } from '../../utils/password';
 import { setRefreshCookie, clearRefreshCookie } from '../../utils/cookies';
 import { ensureWallet } from '../../services/wallet.service';
 import { grantWelcomeGiftIfEligible } from '../../services/welcome-gift.service';
@@ -31,6 +22,7 @@ import {
 } from '../../config/firebase';
 import { generateUniqueUsername } from '../../services/username.service';
 import { uploadBuffer } from '../../services/media.service';
+import { requestSms, verifySms } from './sms';
 
 function issueTokens(user: { id: string; role: Role; tokenVersion: number }) {
   const payload = { sub: user.id, role: user.role, tokenVersion: user.tokenVersion };
@@ -41,10 +33,7 @@ function issueTokens(user: { id: string; role: Role; tokenVersion: number }) {
 }
 
 /** Block banned / suspended / deleted accounts from login and refresh. */
-function assertAccountAllowed(user: {
-  status: AccountStatus;
-  suspendedUntil?: Date | null;
-}) {
+function assertAccountAllowed(user: { status: AccountStatus; suspendedUntil?: Date | null }) {
   if (user.status === AccountStatus.Deleted) {
     throw ApiError.unauthorized('Account not found');
   }
@@ -60,8 +49,15 @@ function assertAccountAllowed(user: {
 }
 
 export const register = asyncHandler(async (req: Request, res: Response) => {
-  const { email, username, displayName, password, accountType = 'user', country, gender } =
-    req.body;
+  const {
+    email,
+    username,
+    displayName,
+    password,
+    accountType = 'user',
+    country,
+    gender,
+  } = req.body;
 
   if (!req.file) throw ApiError.badRequest('Profile photo is required');
 
@@ -93,7 +89,11 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
     await grantWelcomeGiftIfEligible(user._id);
   }
 
-  const tokens = issueTokens({ id: user._id.toString(), role: user.role, tokenVersion: user.tokenVersion });
+  const tokens = issueTokens({
+    id: user._id.toString(),
+    role: user.role,
+    tokenVersion: user.tokenVersion,
+  });
   setRefreshCookie(res, tokens.refreshToken);
   return created(
     res,
@@ -104,10 +104,50 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
   );
 });
 
+export const smsRequest = asyncHandler(async (req: Request, res: Response) => {
+  await requestSms(req.body?.phone, req.user?.id);
+  return ok(res, null, 'If eligible, a code will arrive shortly');
+});
+export const smsVerify = asyncHandler(async (req: Request, res: Response) => {
+  const verified = await verifySms(req.body?.phone, req.body?.code, req.user?.id);
+  if (req.user) return ok(res, null, 'Phone linked');
+  const username = 'user_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12);
+  const user = verified.id
+    ? await User.findById(verified.id)
+    : await User.create({
+        verifiedPhone: verified.phone,
+        authProvider: 'sms',
+        username,
+        displayName: username,
+        email: username + '@phone.invalid',
+        country: DEFAULT_COUNTRY,
+        role: Role.User,
+      });
+  if (!user || user.role === Role.Admin)
+    throw ApiError.unauthorized('Use your usual sign-in method');
+  assertAccountAllowed(user);
+  const id = String(user._id);
+  if (user.authProvider === 'sms') {
+    await Profile.updateOne(
+      { user: user._id },
+      { $setOnInsert: { country: DEFAULT_COUNTRY } },
+      { upsert: true },
+    );
+    await ensureWallet(user._id);
+    if (!verified.id) await grantWelcomeGiftIfEligible(user._id);
+  }
+  user.lastLoginAt = new Date();
+  await user.save();
+  const tokens = issueTokens({ id, role: user.role, tokenVersion: user.tokenVersion });
+  setRefreshCookie(res, tokens.refreshToken);
+  return ok(res, { user: (user as any).toPublic(), ...tokens }, 'Logged in');
+});
+
 export const login = asyncHandler(async (req: Request, res: Response) => {
   const { email, password } = req.body;
   const user = await User.findOne({ email }).select('+password');
   if (!user || !user.password || !(await comparePassword(password, user.password))) {
+    if (user?.authProvider === 'sms') throw ApiError.unauthorized('Please use SMS sign-in');
     if (user && !user.password) {
       throw ApiError.unauthorized('This account uses Google sign-in. Please continue with Google.');
     }
@@ -119,7 +159,11 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
   user.lastLoginAt = new Date();
   await user.save();
 
-  const tokens = issueTokens({ id: user._id.toString(), role: user.role, tokenVersion: user.tokenVersion });
+  const tokens = issueTokens({
+    id: user._id.toString(),
+    role: user.role,
+    tokenVersion: user.tokenVersion,
+  });
   setRefreshCookie(res, tokens.refreshToken);
   return ok(res, { user: (user as any).toPublic(), ...tokens }, 'Logged in');
 });
@@ -277,7 +321,11 @@ export const refresh = asyncHandler(async (req: Request, res: Response) => {
 
   assertAccountAllowed(user);
 
-  const tokens = issueTokens({ id: user._id.toString(), role: user.role, tokenVersion: user.tokenVersion });
+  const tokens = issueTokens({
+    id: user._id.toString(),
+    role: user.role,
+    tokenVersion: user.tokenVersion,
+  });
   setRefreshCookie(res, tokens.refreshToken);
   return ok(res, tokens, 'Token refreshed');
 });
@@ -294,9 +342,11 @@ export const me = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
-  const email = String(req.body.email ?? '').trim().toLowerCase();
+  const email = String(req.body.email ?? '')
+    .trim()
+    .toLowerCase();
   const user = await User.findOne({ email });
-  if (!user) {
+  if (!user || user.authProvider === 'sms') {
     throw ApiError.notFound('Email is not registered');
   }
 
