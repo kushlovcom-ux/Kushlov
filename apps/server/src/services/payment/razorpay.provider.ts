@@ -16,13 +16,30 @@ function toMinorUnits(amount: number): number {
   return Math.round(Number(amount) * 100);
 }
 
+const PROJECT = 'kushlov';
+
+function validSignature(body: Buffer | string, secret: string, signature: string): boolean {
+  if (typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature)) return false;
+  const expected = crypto.createHmac('sha256', secret).update(body).digest();
+  return crypto.timingSafeEqual(expected, Buffer.from(signature, 'hex'));
+}
+
 export class RazorpayPaymentProvider implements PaymentProvider {
   readonly name = 'razorpay';
   private client: Razorpay;
 
   constructor() {
-    if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) {
-      throw new Error('RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are required for Razorpay');
+    if (
+      !env.RAZORPAY_KEY_ID?.startsWith('rzp_' + env.RAZORPAY_MODE + '_') ||
+      !/^rzp_(test|live)_[A-Za-z0-9]+$/.test(env.RAZORPAY_KEY_ID) ||
+      (env.RAZORPAY_MODE === 'live' &&
+        process.env.VERCEL_ENV &&
+        process.env.VERCEL_ENV !== 'production') ||
+      !env.RAZORPAY_KEY_SECRET ||
+      !env.RAZORPAY_WEBHOOK_SECRET?.trim() ||
+      env.RAZORPAY_WEBHOOK_SECRET === env.RAZORPAY_KEY_SECRET
+    ) {
+      throw new Error('Check Razorpay mode, API credentials and separate webhook secret');
     }
     this.client = new Razorpay({
       key_id: env.RAZORPAY_KEY_ID,
@@ -30,12 +47,26 @@ export class RazorpayPaymentProvider implements PaymentProvider {
     });
   }
 
+  private credentialCheck?: { until: number; result: Promise<boolean> };
+
+  // Coalesce concurrent readiness checks and never expose orders or SDK errors.
+  checkCredentials(): Promise<boolean> {
+    if (!this.credentialCheck || this.credentialCheck.until <= Date.now()) {
+      const result = this.client.orders
+        .all({ receipt: 'kushlov-check-' + crypto.randomBytes(10).toString('hex'), count: 1 })
+        .then(response => Array.isArray(response.items))
+        .catch(() => false);
+      this.credentialCheck = { until: Date.now() + 60_000, result };
+    }
+    return this.credentialCheck.result;
+  }
+
   async createCharge(input: CreateChargeInput): Promise<CreateChargeResult> {
     // Razorpay Checkout on Indian accounts is most reliable with INR.
-    let currency = (input.currency || 'INR').toUpperCase();
-    let amount = Number(input.amount);
+    const currency = (input.currency || 'INR').toUpperCase();
+    const amount = Number(input.amount);
     if (currency !== 'INR' && currency !== 'USD') {
-      currency = 'INR';
+      throw ApiError.badRequest('Unsupported currency');
     }
     // Razorpay minimum is 100 paise / 1.00 in major units.
     if (!Number.isFinite(amount) || amount < 1) {
@@ -45,6 +76,9 @@ export class RazorpayPaymentProvider implements PaymentProvider {
     }
 
     const amountMinor = toMinorUnits(amount);
+    if (!Number.isSafeInteger(amountMinor) || amountMinor / 100 !== amount) {
+      throw ApiError.badRequest('Package price must have at most two decimal places');
+    }
 
     try {
       const order = await this.client.orders.create({
@@ -52,10 +86,11 @@ export class RazorpayPaymentProvider implements PaymentProvider {
         currency,
         receipt: input.paymentId.slice(0, 40),
         notes: {
+          ...(input.metadata ?? {}),
+          project: PROJECT,
           paymentId: input.paymentId,
           userId: input.userId,
           description: input.description,
-          ...(input.metadata ?? {}),
         },
       });
 
@@ -90,86 +125,105 @@ export class RazorpayPaymentProvider implements PaymentProvider {
       return { status: PaymentStatus.Failed, providerRef };
     }
 
-    const expected = crypto
-      .createHmac('sha256', env.RAZORPAY_KEY_SECRET!)
-      .update(`${orderId}|${paymentId}`)
-      .digest('hex');
-
-    const valid =
-      expected.length === signature.length &&
-      crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
-
-    if (!valid) {
+    if (!validSignature(orderId + '|' + paymentId, env.RAZORPAY_KEY_SECRET!, signature)) {
       return { status: PaymentStatus.Failed, providerRef };
     }
+    return this.checkCapture(providerRef, paymentId);
+  }
 
+  async checkCapture(providerRef: string, paymentId?: string): Promise<VerifyResult> {
+    // Only query order payments after the controller confirms local ownership.
+    if (!paymentId) {
+      paymentId = (await this.client.orders.fetchPayments(providerRef)).items.find(
+        (item) => item.status === 'captured',
+      )?.id;
+      if (!paymentId) throw ApiError.conflict('Awaiting capture');
+    }
+    const payment = await this.client.payments.fetch(paymentId);
+    if (payment.id !== paymentId || payment.order_id !== providerRef || payment.amount_refunded) {
+      throw ApiError.conflict('Payment does not match the order or has a refund');
+    }
     return {
-      status: PaymentStatus.Succeeded,
-      providerRef: orderId,
-      meta: { razorpayPaymentId: paymentId, razorpaySignature: signature },
+      status:
+        payment.status === 'captured' && payment.captured
+          ? PaymentStatus.Succeeded
+          : PaymentStatus.Pending,
+      providerRef,
+      amount: Number(payment.amount) / 100,
+      meta: { razorpayPaymentId: paymentId, currency: payment.currency },
     };
   }
 
-  async refund(providerRef: string, amount?: number): Promise<VerifyResult> {
-    // providerRef is order id; refunds need a payment id — look up latest payment on the order.
-    const payments = await this.client.orders.fetchPayments(providerRef);
-    const paid = (payments.items ?? []).find((p: { status?: string }) => p.status === 'captured');
-    if (!paid?.id) {
-      throw ApiError.badRequest('No captured Razorpay payment found to refund');
-    }
-    const refund = await this.client.payments.refund(paid.id, {
-      ...(amount != null ? { amount: toMinorUnits(amount) } : {}),
+  async refund(paymentId: string, amount: number): Promise<VerifyResult> {
+    const refund = await this.client.payments.refund(paymentId, {
+      amount: toMinorUnits(amount),
+      notes: { project: PROJECT },
     });
     return {
-      status: PaymentStatus.Refunded,
-      providerRef,
-      amount: refund.amount != null ? Number(refund.amount) / 100 : amount,
-      meta: { razorpayRefundId: refund.id, razorpayPaymentId: paid.id },
+      status:
+        refund.status === 'processed'
+          ? PaymentStatus.Refunded
+          : refund.status === 'failed'
+            ? PaymentStatus.Failed
+            : PaymentStatus.Pending,
+      providerRef: paymentId,
+      amount: Number(refund.amount) / 100,
+      meta: { razorpayRefundId: refund.id },
     };
   }
 
-  async handleWebhook(
-    rawBody: Buffer,
-    signature?: string,
-  ): Promise<{ providerRef: string; status: PaymentStatus } | null> {
-    if (!env.RAZORPAY_WEBHOOK_SECRET || !signature) return null;
-
-    const expected = crypto
-      .createHmac('sha256', env.RAZORPAY_WEBHOOK_SECRET)
-      .update(rawBody)
-      .digest('hex');
-
-    const valid =
-      expected.length === signature.length &&
-      crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
-    if (!valid) return null;
-
+  async handleWebhook(rawBody: Buffer, signature?: string) {
+    if (
+      !Buffer.isBuffer(rawBody) ||
+      !signature ||
+      !validSignature(rawBody, env.RAZORPAY_WEBHOOK_SECRET!, signature)
+    )
+      return null;
+    let event;
     try {
-      const event = JSON.parse(rawBody.toString('utf8')) as {
-        event?: string;
-        payload?: {
-          payment?: { entity?: { order_id?: string; status?: string } };
-          order?: { entity?: { id?: string; status?: string } };
-        };
-      };
-
-      const orderId =
-        event.payload?.payment?.entity?.order_id || event.payload?.order?.entity?.id;
-      if (!orderId) return null;
-
-      if (
-        event.event === 'payment.captured' ||
-        event.event === 'order.paid' ||
-        event.payload?.payment?.entity?.status === 'captured'
-      ) {
-        return { providerRef: orderId, status: PaymentStatus.Succeeded };
-      }
-      if (event.event === 'payment.failed') {
-        return { providerRef: orderId, status: PaymentStatus.Failed };
-      }
+      event = JSON.parse(rawBody.toString('utf8'));
     } catch {
       return null;
     }
-    return null;
+    if (typeof event?.event !== 'string') return null;
+    const order = event.payload?.order?.entity;
+    const payment = event.payload?.payment?.entity;
+    const refund = event.payload?.refund?.entity;
+    const ignored = { ignored: true } as const;
+    const projects = [order, payment, refund]
+      .map((entity) => entity?.notes?.project)
+      .filter((project) => typeof project === 'string' && project.trim())
+      .map((project) => project.trim().toLowerCase());
+    if (projects.some((project) => project !== PROJECT)) return ignored;
+    const tagged = projects.length > 0;
+    const providerRef = payment?.order_id || order?.id;
+    if (providerRef && typeof providerRef !== 'string') return null;
+    if (order?.id && payment?.order_id && order.id !== payment.order_id) return null;
+    if (event.event === 'refund.processed' || event.event === 'refund.failed') {
+      if (
+        typeof refund?.payment_id !== 'string' ||
+        !refund.payment_id ||
+        typeof refund.id !== 'string' ||
+        !refund.id
+      )
+        return null;
+      return {
+        tagged,
+        providerRef,
+        paymentId: refund.payment_id,
+        refundId: refund.id,
+        refundAmount: Number(refund.amount) / 100,
+        status: event.event === 'refund.processed' ? PaymentStatus.Refunded : PaymentStatus.Failed,
+      };
+    }
+    if (!['payment.failed', 'payment.captured', 'order.paid'].includes(event.event)) return ignored;
+    if (!providerRef) return tagged ? null : ignored;
+    if (payment?.id != null && typeof payment.id !== 'string') return null;
+    return {
+      tagged,
+      providerRef,
+      paymentId: payment?.id,
+      status: event.event === 'payment.failed' ? PaymentStatus.Failed : PaymentStatus.Succeeded,
+    };
   }
 }

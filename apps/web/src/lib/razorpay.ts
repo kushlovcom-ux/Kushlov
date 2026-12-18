@@ -40,7 +40,7 @@ export function loadRazorpayScript(): Promise<boolean> {
     script.async = true;
     script.dataset.razorpay = '1';
     script.onload = () => resolve(true);
-    script.onerror = () => resolve(false);
+    script.onerror = () => { script.remove(); resolve(false); };
     document.body.appendChild(script);
   });
 }
@@ -55,6 +55,9 @@ export async function openRazorpayCheckout(options: {
   description?: string;
   prefill?: { name?: string; email?: string };
 }): Promise<RazorpaySuccessResponse | null> {
+  if (!/^rzp_(test|live)_[A-Za-z0-9]+$/.test(options.key) || !Number.isFinite(options.amount) || options.amount < 1) {
+    throw new Error('A valid Razorpay order is required');
+  }
   const ok = await loadRazorpayScript();
   if (!ok || !window.Razorpay) {
     throw new Error('Unable to load Razorpay checkout');

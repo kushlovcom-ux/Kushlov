@@ -1,16 +1,27 @@
 import { Request, Response } from 'express';
-import { DiamondTxnReason, NotificationType, PaymentStatus, Role } from '@kushlov/types';
+import {
+  DiamondTxnReason,
+  LedgerDirection,
+  NotificationType,
+  PaymentStatus,
+  Role,
+} from '@kushlov/types';
 import { buildPaginated, parsePagination, getPackagePriceForCountry } from '@kushlov/utils';
-import { Payment, User } from '../../models';
+import { Payment, User, DiamondTransaction, Wallet, type IPayment } from '../../models';
 import { ApiError } from '../../utils/ApiError';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { ok, created } from '../../utils/response';
 import { getSettings } from '../../services/settings.service';
 import { creditDiamonds } from '../../services/wallet.service';
-import { getPaymentProvider } from '../../services/payment';
+import { getPaymentProvider, type VerifyResult } from '../../services/payment';
 import { notify } from '../../services/notification.service';
 import { logger } from '../../config/logger';
 import { env } from '../../config/env';
+
+// Pre-mode orders have a stored public key or were created in test mode.
+function modeFilter() {
+  return { 'meta.keyId': env.RAZORPAY_MODE === 'live' ? /^rzp_live_/ : { $not: /^rzp_live_/ } };
+}
 
 /** GET /payments/packages — purchasable diamond packages (public). */
 export const listPackages = asyncHandler(async (req: Request, res: Response) => {
@@ -27,20 +38,16 @@ export const listPackages = asyncHandler(async (req: Request, res: Response) => 
       const { amount, currency } = getPackagePriceForCountry(pkg, country);
       return { ...pkg, price: amount, currency };
     });
-  let providerName = 'mock';
-  let razorpayKeyId: string | null = null;
-  try {
-    const provider = getPaymentProvider();
-    providerName = provider.name;
-    if (providerName === 'razorpay') razorpayKeyId = env.RAZORPAY_KEY_ID ?? null;
-  } catch (err) {
-    logger.error({ err }, 'Payment provider failed to initialize');
-  }
-
+  const provider = getPaymentProvider();
+  const providerName = provider.name;
+  const razorpayKeyId = providerName === 'razorpay' ? env.RAZORPAY_KEY_ID : null;
   return ok(res, {
     packages,
     provider: providerName,
     razorpayKeyId,
+    ...(req.query.check === 'gateway' && provider.checkCredentials
+      ? { gatewayReady: await provider.checkCredentials() }
+      : {}),
   });
 });
 
@@ -69,15 +76,24 @@ export const purchaseDiamonds = asyncHandler(async (req: Request, res: Response)
     status: PaymentStatus.Created,
   });
 
-  const charge = await provider.createCharge({
-    paymentId: payment._id.toString(),
-    userId: req.user!.id,
-    amount,
-    currency,
-    description: `${pkg.label} — ${diamonds} diamonds`,
-    metadata: { paymentId: payment._id.toString() },
-  });
+  const charge = await provider
+    .createCharge({
+      paymentId: payment._id.toString(),
+      userId: req.user!.id,
+      amount,
+      currency,
+      description: `${pkg.label} — ${diamonds} diamonds`,
+      metadata: { paymentId: payment._id.toString() },
+    })
+    .catch(async (error) => {
+      await Payment.updateOne(
+        { _id: payment._id },
+        { status: PaymentStatus.Failed, failureReason: 'Order creation failed' },
+      );
+      throw error;
+    });
 
+  payment.currency = charge.currency ?? currency;
   payment.providerRef = charge.providerRef;
   payment.status = charge.status;
   payment.meta = {
@@ -111,61 +127,84 @@ export const purchaseDiamonds = asyncHandler(async (req: Request, res: Response)
 
 /** POST /payments/:paymentId/verify — verify & settle a payment, crediting diamonds. */
 export const verifyPayment = asyncHandler(async (req: Request, res: Response) => {
-  const payment = await Payment.findOne({ _id: req.params.paymentId, user: req.user!.id });
+  const payment = await Payment.findOne({
+    ...modeFilter(),
+    _id: req.params.paymentId,
+    user: req.user!.id,
+  });
   if (!payment) throw ApiError.notFound('Payment not found');
   if (payment.status === PaymentStatus.Succeeded) {
     return ok(res, payment, 'Payment already settled');
   }
 
   const provider = getPaymentProvider();
+  if (
+    payment.provider !== provider.name ||
+    !payment.providerRef ||
+    payment.status === PaymentStatus.Refunded
+  ) {
+    throw ApiError.conflict('Order is unavailable');
+  }
   const result = await provider.verify(payment.providerRef!, {
     razorpayPaymentId: req.body?.razorpay_payment_id,
     razorpayOrderId: req.body?.razorpay_order_id,
     razorpaySignature: req.body?.razorpay_signature,
   });
 
-  if (result.status === PaymentStatus.Succeeded) {
-    if (result.meta) {
-      payment.meta = { ...(payment.meta ?? {}), ...result.meta };
-      await payment.save();
-    }
-    await settlePayment(payment._id.toString());
-    const fresh = await Payment.findById(payment._id);
-    return ok(res, fresh, 'Payment successful, diamonds credited');
-  }
-
-  payment.status = result.status;
-  if (result.status === PaymentStatus.Failed) payment.failureReason = 'Verification failed';
-  await payment.save();
-
   if (result.status === PaymentStatus.Pending) {
-    throw ApiError.badRequest('Payment not completed yet. Finish checkout and try again.');
+    throw ApiError.conflict('Awaiting capture. Check wallet history before paying again.');
   }
-  throw ApiError.badRequest('Payment verification failed');
+  await settlePayment(payment, result);
+  return ok(res, await Payment.findById(payment._id), 'Payment successful');
 });
 
-/** Idempotently mark a payment succeeded and credit diamonds once. */
-async function settlePayment(paymentId: string): Promise<void> {
-  const payment = await Payment.findOneAndUpdate(
-    { _id: paymentId, status: { $in: [PaymentStatus.Created, PaymentStatus.Pending] } },
-    { $set: { status: PaymentStatus.Succeeded } },
-    { new: true },
-  );
-  if (!payment) return;
-
-  await creditDiamonds({
-    userId: payment.user,
-    amount: payment.diamonds,
-    reason: DiamondTxnReason.Purchase,
-    reference: payment._id,
-    referenceModel: 'Payment',
+async function settlePayment(payment: IPayment, result: VerifyResult) {
+  if (
+    result.status !== PaymentStatus.Succeeded ||
+    result.providerRef !== payment.providerRef ||
+    (payment.provider === 'razorpay' &&
+      (result.amount !== payment.amount ||
+        result.meta?.currency !== payment.currency ||
+        !result.meta?.razorpayPaymentId))
+  ) {
+    throw ApiError.badRequest('Payment verification failed');
+  }
+  const credited = await Payment.db.transaction(async (session) => {
+    const updated = await Payment.findOneAndUpdate(
+      {
+        _id: payment._id,
+        status: { $in: [PaymentStatus.Pending, PaymentStatus.Created, PaymentStatus.Failed] },
+      },
+      {
+        $set: { status: PaymentStatus.Succeeded, meta: { ...payment.meta, ...result.meta } },
+        $unset: { failureReason: 1 },
+      },
+      { session, new: true },
+    );
+    if (!updated) {
+      if (
+        await Payment.exists({ _id: payment._id, status: PaymentStatus.Succeeded }).session(session)
+      )
+        return false;
+      throw ApiError.conflict('Payment already reversed');
+    }
+    await creditDiamonds({
+      userId: payment.user,
+      amount: payment.diamonds,
+      reason: DiamondTxnReason.Purchase,
+      reference: payment._id,
+      referenceModel: 'Payment',
+      session,
+    });
+    return true;
   });
-  await notify({
-    userId: payment.user,
-    type: NotificationType.Payment,
-    title: 'Diamonds added 💎',
-    body: `${payment.diamonds} diamonds have been added to your wallet`,
-  });
+  if (credited)
+    await notify({
+      userId: payment.user,
+      type: NotificationType.Payment,
+      title: 'Diamonds added',
+      body: payment.diamonds + ' diamonds have been added to your wallet',
+    }).catch((err) => logger.warn({ err }, 'Payment notification failed'));
 }
 
 /** GET /payments — payment history for the current user. */
@@ -182,21 +221,140 @@ export const listMyPayments = asyncHandler(async (req: Request, res: Response) =
 /** POST /payments/webhook — provider callbacks (raw body). */
 export const webhook = asyncHandler(async (req: Request, res: Response) => {
   const provider = getPaymentProvider();
-  const signature =
-    (req.headers['x-razorpay-signature'] as string | undefined) ||
-    (req.headers['stripe-signature'] as string | undefined);
-  const event = await provider.handleWebhook(req.body as Buffer, signature);
+  const event = await provider.handleWebhook(req.body, req.get('x-razorpay-signature'));
   if (!event) return res.status(400).json({ received: false });
-
-  const payment = await Payment.findOne({ providerRef: event.providerRef });
-  if (payment) {
-    if (event.status === PaymentStatus.Succeeded) {
-      await settlePayment(payment._id.toString());
-    } else {
-      payment.status = event.status;
-      await payment.save();
-    }
+  if ('ignored' in event) return res.json({ received: true });
+  // Legacy orders and payment-only deliveries may omit order notes. A signed
+  // event still needs an exact local order or refund payment ID match.
+  if (!event.providerRef && !(event.refundId && event.paymentId)) {
+    return res.status(400).json({ received: false });
   }
-  logger.info({ providerRef: event.providerRef, status: event.status }, 'Payment webhook processed');
+  const payment = await Payment.findOne({
+    provider: provider.name,
+    ...modeFilter(),
+    ...(event.providerRef
+      ? { providerRef: event.providerRef }
+      : { 'meta.razorpayPaymentId': event.paymentId }),
+  });
+  if (!payment) {
+    // Retry explicitly owned events if the order mapping isn't visible yet.
+    if (event.tagged) return res.status(503).json({ received: false });
+    return res.json({ received: true });
+  }
+  if (event.refundId) {
+    if (
+      event.paymentId !== payment.meta?.razorpayPaymentId ||
+      event.refundAmount !== payment.amount
+    ) {
+      throw ApiError.conflict('Unmatched or partial refund requires review');
+    }
+    await finishRefund(payment, event.refundId, event.status);
+  } else if (event.status === PaymentStatus.Succeeded) {
+    if (![PaymentStatus.Succeeded, PaymentStatus.Refunded].includes(payment.status)) {
+      if (!provider.checkCapture || !event.providerRef)
+        throw ApiError.badRequest('Missing capture');
+      await settlePayment(payment, await provider.checkCapture(event.providerRef, event.paymentId));
+    }
+  } else if (event.status === PaymentStatus.Failed) {
+    await Payment.updateOne(
+      { _id: payment._id, status: PaymentStatus.Pending },
+      { $set: { status: PaymentStatus.Failed, failureReason: 'Payment attempt failed' } },
+    );
+  }
   return res.json({ received: true });
+});
+
+// Reserve the diamonds before calling Razorpay. Never retry a refund on an ambiguous network error.
+async function reserveRefund(id: string) {
+  return Payment.db.transaction(async (session) => {
+    const payment = await Payment.findOneAndUpdate(
+      {
+        _id: id,
+        provider: 'razorpay',
+        ...modeFilter(),
+        status: PaymentStatus.Succeeded,
+        'meta.razorpayPaymentId': { $type: 'string' },
+        'meta.refundPending': { $ne: true },
+      },
+      { $set: { 'meta.refundPending': true }, $unset: { 'meta.refundId': 1 } },
+      { session, new: true },
+    );
+    if (!payment) throw ApiError.conflict('Not eligible for a full refund');
+    const wallet = await Wallet.findOneAndUpdate(
+      { user: payment.user, diamonds: { $gte: payment.diamonds } },
+      { $inc: { diamonds: -payment.diamonds } },
+      { session, new: true },
+    );
+    if (!wallet) throw ApiError.conflict('Insufficient diamonds for refund');
+    await DiamondTransaction.create(
+      [
+        {
+          user: payment.user,
+          direction: LedgerDirection.Debit,
+          amount: payment.diamonds,
+          balanceAfter: wallet.diamonds,
+          reason: DiamondTxnReason.Refund,
+          reference: payment._id,
+          referenceModel: 'Payment',
+        },
+      ],
+      { session },
+    );
+    return payment;
+  });
+}
+
+async function finishRefund(payment: IPayment, refundId: string, status: PaymentStatus) {
+  if (payment.status === PaymentStatus.Refunded) return;
+  if (!payment.meta?.refundPending && status === PaymentStatus.Refunded) {
+    await reserveRefund(String(payment._id));
+  }
+  await Payment.db.transaction(async (session) => {
+    const failed = status === PaymentStatus.Failed;
+    const updated = await Payment.findOneAndUpdate(
+      {
+        _id: payment._id,
+        status: PaymentStatus.Succeeded,
+        'meta.refundPending': true,
+        $or: [{ 'meta.refundId': refundId }, { 'meta.refundId': { $exists: false } }],
+        'meta.failedRefunds': { $ne: refundId },
+      },
+      {
+        $set: {
+          'meta.refundId': refundId,
+          'meta.refundPending': status === PaymentStatus.Pending,
+          ...(status === PaymentStatus.Refunded ? { status, refundedAmount: payment.amount } : {}),
+        },
+        ...(failed ? { $addToSet: { 'meta.failedRefunds': refundId } } : {}),
+      },
+      { session },
+    );
+    if (updated && failed)
+      await creditDiamonds({
+        userId: payment.user,
+        amount: payment.diamonds,
+        reason: DiamondTxnReason.Refund,
+        reference: payment._id,
+        referenceModel: 'Payment',
+        session,
+      });
+  });
+}
+
+export const refundPayment = asyncHandler(async (req: Request, res: Response) => {
+  const provider = getPaymentProvider();
+  if (provider.name !== 'razorpay') throw ApiError.conflict('Refunds unavailable');
+  const payment = await reserveRefund(String(req.params.paymentId));
+  const id = String(payment.meta?.razorpayPaymentId);
+  let result;
+  try {
+    result = await provider.refund(id, payment.amount);
+  } catch (err) {
+    if ((err as { statusCode?: number }).statusCode === 400) {
+      await finishRefund(payment, 'rejected-' + Date.now(), PaymentStatus.Failed);
+    }
+    throw ApiError.conflict('Check the refund in Razorpay before retrying');
+  }
+  await finishRefund(payment, String(result.meta?.razorpayRefundId), result.status);
+  return ok(res, await Payment.findById(payment._id));
 });

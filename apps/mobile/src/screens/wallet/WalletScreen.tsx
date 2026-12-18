@@ -16,7 +16,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Chip, GlassCard, PressableScale, SectionHeader } from '@/design-system';
 import { apiError, paymentsApi, walletApi } from '@/api';
 import { queryKeys } from '@/constants/queryKeys';
-import { isPaymentCancelled, openRazorpayCheckout } from '@/services/razorpay';
+import { isPaymentCancelled } from '@/services/razorpay';
+import { buyDiamonds } from '@/services/buyDiamonds';
 import { useAuthStore } from '@/store/auth';
 import { useThemeColors } from '@/hooks/useThemeColors';
 import { Role, type DiamondPackage, type LedgerEntry } from '@/types';
@@ -53,8 +54,7 @@ export function WalletScreen() {
     queryKey: queryKeys.packages,
     queryFn: async () => {
       const data = await paymentsApi.packages();
-      if (Array.isArray(data)) return data;
-      return data.packages ?? [];
+      return Array.isArray(data) ? { packages: data, razorpayKeyId: null } : data;
     },
     enabled: !isHost,
   });
@@ -63,33 +63,14 @@ export function WalletScreen() {
     queryFn: () => walletApi.diamondTransactions({ page: 1, limit: 20 }),
   });
 
-  const pkgList: DiamondPackage[] = packages.data ?? [];
+  const pkgList: DiamondPackage[] = packages.data?.packages ?? [];
 
   const buy = useMutation({
-    mutationFn: async (packageId: string) => {
-      const order = await paymentsApi.purchase(packageId);
-      const keyId = order.keyId ?? order.razorpayKeyId;
-      const orderId = order.orderId ?? order.providerOrderId;
-      if (!keyId || !orderId || order.amount == null) {
-        throw new Error('Payment provider is not configured for this package.');
-      }
-      const result = await openRazorpayCheckout({
-        key: keyId,
-        amount: order.amount,
-        currency: order.currency || 'INR',
-        name: 'Kushlov',
-        description: 'Diamond top-up',
-        order_id: orderId,
-        prefill: { email: user?.email, name: user?.displayName },
-      });
-      await paymentsApi.verify(order.id, {
-        razorpay_order_id: result.razorpay_order_id,
-        razorpay_payment_id: result.razorpay_payment_id,
-        razorpay_signature: result.razorpay_signature,
-      });
-    },
+    mutationFn: (packageId: string) =>
+      buyDiamonds(packageId, { email: user?.email, name: user?.displayName }, packages.data?.razorpayKeyId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: queryKeys.wallet });
+      qc.invalidateQueries({ queryKey: queryKeys.diamondTx(1) });
       Alert.alert('Success', 'Diamonds added to your wallet.');
     },
     onError: (e) => {
@@ -97,7 +78,7 @@ export function WalletScreen() {
         Alert.alert('Payment cancelled', 'No diamonds were added.');
         return;
       }
-      Alert.alert('Payment failed', apiError(e));
+      Alert.alert('Payment not confirmed', apiError(e));
     },
   });
 
@@ -221,7 +202,7 @@ export function WalletScreen() {
 
         {!isHost ? (
           <>
-            <SectionHeader title="Buy diamonds" subtitle="Instant top-up via Razorpay" flush />
+            <SectionHeader title="Buy diamonds" subtitle={packages.data?.razorpayKeyId?.startsWith('rzp_live_') ? 'Live payment via Razorpay · Real charges apply' : 'Razorpay test mode · No real charges'} flush />
             <View style={styles.packages}>
               {pkgList.map((pkg) => (
                 <PressableScale

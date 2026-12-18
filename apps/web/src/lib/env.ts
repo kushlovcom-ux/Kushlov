@@ -10,7 +10,7 @@ const configuredApiUrl = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5
  */
 const apiUrl = configuredApiUrl;
 
-const socketUrl = (process.env.NEXT_PUBLIC_SOCKET_URL ?? apiUrl).replace(/\/$/, '');
+const socketUrl = (process.env.NEXT_PUBLIC_SOCKET_URL ?? 'https://www.klproind.com').replace(/\/$/, '');
 
 /**
  * Vercel serverless functions cannot host a persistent WebSocket/Socket.io
