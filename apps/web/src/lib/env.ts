@@ -3,36 +3,14 @@ const configuredApiUrl = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5
   '',
 );
 
-/**
- * Use the configured API host as-is (VPS nginx → local Express).
- * Do not silently reroute production domains to Vercel — that added a
- * cold-start hop and made every page wait on a remote serverless API.
- */
-const apiUrl = configuredApiUrl;
-
-const socketUrl = (process.env.NEXT_PUBLIC_SOCKET_URL ?? 'https://www.klproind.com').replace(/\/$/, '');
-
-/**
- * Vercel serverless functions cannot host a persistent WebSocket/Socket.io
- * server, so connecting to a *.vercel.app host just 404s and retries forever.
- * Override with NEXT_PUBLIC_ENABLE_SOCKET=true/false if needed.
- */
-function computeSocketEnabled(url: string): boolean {
-  const flag = process.env.NEXT_PUBLIC_ENABLE_SOCKET;
-  if (flag === 'true') return true;
-  if (flag === 'false') return false;
-  try {
-    return !/\.vercel\.app$/i.test(new URL(url).hostname);
-  } catch {
-    return true;
-  }
-}
+// Legacy production builds can still inject the old VPS URL.
+const apiUrl = /^https?:\/\/(www\.)?klproind\.com$/i.test(configuredApiUrl)
+  ? 'https://kushlov-server.vercel.app'
+  : configuredApiUrl;
 
 /** Client-safe environment configuration (all values are public). */
 export const clientEnv = {
   apiUrl,
-  socketUrl,
-  socketEnabled: computeSocketEnabled(socketUrl),
   livekitUrl: process.env.NEXT_PUBLIC_LIVEKIT_URL ?? '',
   siteUrl:
     process.env.NEXT_PUBLIC_SITE_URL ??

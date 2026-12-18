@@ -36,11 +36,9 @@ const livekitUrl = process.env.NEXT_PUBLIC_LIVEKIT_URL || process.env.LIVEKIT_UR
 
 /** Explicitly expose public env vars to the browser (monorepo root .env is loaded above). */
 const publicEnv = {
-  NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000',
-  NEXT_PUBLIC_SOCKET_URL:
-    process.env.NEXT_PUBLIC_SOCKET_URL ??
-    process.env.NEXT_PUBLIC_API_URL ??
-    'http://localhost:5000',
+  NEXT_PUBLIC_API_URL: process.env.VERCEL_ENV === 'production'
+    ? 'https://kushlov-server.vercel.app'
+    : process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000',
   NEXT_PUBLIC_LIVEKIT_URL: livekitUrl,
   NEXT_PUBLIC_FIREBASE_API_KEY: process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? '',
   NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN ?? '',

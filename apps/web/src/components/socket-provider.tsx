@@ -10,16 +10,15 @@ import {
   ReactNode,
 } from 'react';
 import { useRouter } from 'next/navigation';
-import { io, Socket } from 'socket.io-client';
+import { EventFeed } from '@/lib/event-feed';
 import { toast } from 'sonner';
 import { useQueryClient } from '@tanstack/react-query';
 import { SocketEvents } from '@kushlov/types';
-import { clientEnv } from '@/lib/env';
 import { useAuthStore } from '@/store/auth';
 import { api } from '@/lib/api';
 
 interface SocketContextValue {
-  socket: Socket | null;
+  socket: EventFeed | null;
   connected: boolean;
 }
 
@@ -104,14 +103,14 @@ export function SocketProvider({ children }: { children: ReactNode }) {
   routerRef.current = router;
   const accessToken = useAuthStore((s) => s.accessToken);
   const qc = useQueryClient();
-  const [socket, setSocket] = useState<Socket | null>(null);
+  const [socket, setSocket] = useState<EventFeed | null>(null);
   const [connected, setConnected] = useState(false);
   const tokenRef = useRef(accessToken);
   tokenRef.current = accessToken;
   const loggedIn = Boolean(accessToken);
   const playMessageTone = useMessageTone();
 
-  // HTTP presence — keeps isOnline accurate even when Socket.io is disabled (*.vercel.app).
+  // HTTP presence heartbeat is independent of event delivery.
   useEffect(() => {
     if (!loggedIn) return;
 
@@ -138,26 +137,10 @@ export function SocketProvider({ children }: { children: ReactNode }) {
     };
   }, [loggedIn]);
 
-  // Connect once per login — do NOT reconnect on every access-token refresh
-  // (that caused "WebSocket is closed before the connection is established").
+  const accountId = useAuthStore((s) => s.user?.id);
   useEffect(() => {
-    if (!loggedIn || !clientEnv.socketEnabled) {
-      setSocket(null);
-      setConnected(false);
-      return;
-    }
-
-    const next = io(clientEnv.socketUrl, {
-      auth: (cb) => {
-        cb({ token: tokenRef.current });
-      },
-      transports: ['websocket', 'polling'],
-      autoConnect: true,
-      reconnectionAttempts: 8,
-      reconnectionDelay: 1_000,
-      reconnectionDelayMax: 8_000,
-      timeout: 10000,
-    });
+    if (!loggedIn || !accountId) return;
+    const next = new EventFeed();
     setSocket(next);
 
     const onConnect = () => setConnected(true);
@@ -206,6 +189,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       qc.invalidateQueries({ queryKey: ['admin-online'] });
     });
 
+    next.start();
     return () => {
       next.off('connect', onConnect);
       next.off('disconnect', onDisconnect);
@@ -213,9 +197,7 @@ export function SocketProvider({ children }: { children: ReactNode }) {
       setSocket(null);
       setConnected(false);
     };
-  }, [loggedIn, qc, playMessageTone]);
+  }, [loggedIn, accountId, qc, playMessageTone]);
 
-  return (
-    <SocketContext.Provider value={{ socket, connected }}>{children}</SocketContext.Provider>
-  );
+  return <SocketContext.Provider value={{ socket, connected }}>{children}</SocketContext.Provider>;
 }
