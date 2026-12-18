@@ -42,12 +42,25 @@ export interface VerifyResult {
 /** Contract every payment provider must implement. */
 export interface PaymentProvider {
   readonly name: string;
+  checkCredentials?(): Promise<boolean>;
   createCharge(input: CreateChargeInput): Promise<CreateChargeResult>;
   verify(providerRef: string, payload?: VerifyPayload): Promise<VerifyResult>;
-  refund(providerRef: string, amount?: number): Promise<VerifyResult>;
+  checkCapture?(providerRef: string, paymentId?: string): Promise<VerifyResult>;
+  refund(paymentId: string, amount: number): Promise<VerifyResult>;
   /** Parse & verify a provider webhook, returning a normalized event. */
-  handleWebhook(rawBody: Buffer, signature?: string): Promise<{
-    providerRef: string;
-    status: PaymentStatus;
-  } | null>;
+  handleWebhook(
+    rawBody: Buffer,
+    signature?: string,
+  ): Promise<
+    | {
+        providerRef?: string;
+        tagged?: boolean;
+        status: PaymentStatus;
+        paymentId?: string;
+        refundId?: string;
+        refundAmount?: number;
+      }
+    | { ignored: true }
+    | null
+  >;
 }

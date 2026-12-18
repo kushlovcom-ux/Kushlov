@@ -5,6 +5,7 @@
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
+    "test:payments": "node --import tsx --test test/payments.test.mjs",
     "dev": "tsx watch src/index.ts",
     "prebuild": "pnpm -w run build:packages",
     "build": "tsup",

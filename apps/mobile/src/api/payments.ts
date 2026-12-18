@@ -10,18 +10,22 @@ export type PackagesResponse = {
 export const paymentsApi = {
   packages: () => apiGet<PackagesResponse | DiamondPackage[]>('/payments/packages'),
   purchase: (packageId: string) =>
-    apiPost<PaymentOrder & { orderId?: string; keyId?: string; amount?: number }>(
-      '/payments/purchase',
-      { packageId },
-    ),
+    apiPost<{
+      paymentId: string;
+      provider: string;
+      orderId: string;
+      keyId: string;
+      amount: number;
+      currency: string;
+    }>('/payments/purchase', { packageId }),
   verify: (
     paymentId: string,
-    body?: {
-      razorpay_order_id?: string;
-      razorpay_payment_id?: string;
-      razorpay_signature?: string;
+    body: {
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
     },
-  ) => apiPost<PaymentOrder>(`/payments/${paymentId}/verify`, body ?? {}),
+  ) => apiPost<PaymentOrder>(`/payments/${paymentId}/verify`, body),
   list: (params?: { page?: number; limit?: number }) =>
     apiGet<Paginated<PaymentOrder>>('/payments', { params }),
 };

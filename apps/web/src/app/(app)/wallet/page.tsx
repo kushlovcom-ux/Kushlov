@@ -141,7 +141,8 @@ export default function WalletPage() {
       );
 
       if (purchase.provider === 'razorpay') {
-        if (!purchase.keyId || !purchase.orderId) {
+        if (purchase.keyId !== packages.data?.razorpayKeyId) throw new Error('Checkout changed. Refresh the wallet and try again.');
+        if (!purchase.paymentId || !purchase.keyId || !purchase.orderId) {
           throw new Error(
             'Razorpay order was not created correctly. Check RAZORPAY_KEY_ID on the server.',
           );
@@ -157,22 +158,18 @@ export default function WalletPage() {
         if (!result) {
           throw new Error('Payment cancelled');
         }
-        await api.post(`/payments/${purchase.paymentId}/verify`, {
-          razorpay_payment_id: result.razorpay_payment_id,
-          razorpay_order_id: result.razorpay_order_id,
-          razorpay_signature: result.razorpay_signature,
-        });
-        return;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await api.post(`/payments/${purchase.paymentId}/verify`, result);
+            return;
+          } catch (error) {
+            if (attempt >= 3 || (error as { response?: { status: number } }).response?.status !== 409) throw error;
+            await new Promise(resolve => setTimeout(resolve, 1500));
+          }
+        }
       }
 
-      // Mock provider (local / misconfigured deploy) — settle without Checkout.
-      if (typeof window !== 'undefined' && !window.location.hostname.includes('localhost')) {
-        console.warn(
-          '[payments] Server returned provider=%s. Set PAYMENT_PROVIDER=razorpay and Razorpay keys on the API host, then redeploy.',
-          purchase.provider,
-        );
-      }
-      await api.post(`/payments/${purchase.paymentId}/verify`);
+      throw new Error('Razorpay checkout is unavailable');
     },
     onSuccess: () => {
       toast.success('Diamonds added to your wallet 💎');
@@ -296,7 +293,7 @@ export default function WalletPage() {
             </div>
             {packages.data?.provider === 'razorpay' && (
               <p className="mt-4 text-center text-xs text-white/40">
-                Secure checkout powered by Razorpay
+                {packages.data.razorpayKeyId?.startsWith('rzp_live_') ? 'Live payment via Razorpay · Real charges apply' : 'Razorpay test mode · No real charges'}
               </p>
             )}
           </TabsContent>

@@ -96,6 +96,9 @@ function razorpayFailureMessage(err: unknown): string {
 export async function openCheckout(
   options: RazorpayCheckoutOptions,
 ): Promise<RazorpaySuccess> {
+  if (!/^rzp_(test|live)_[A-Za-z0-9]+$/.test(options.key) || !Number.isFinite(options.amount) || options.amount < 1) {
+    throw new Error('A valid Razorpay order is required');
+  }
   if (Platform.OS === 'web') {
     throw new Error('Razorpay checkout is only available on Android/iOS builds.');
   }
@@ -121,6 +124,7 @@ export async function openCheckout(
       name: 'Kushlov',
       theme: { color: '#ec4899' },
       ...options,
+      amount: Math.round(options.amount * 100),
     });
   } catch (err: unknown) {
     if (isPaymentCancelled(err)) {
