@@ -1,4 +1,6 @@
 import { Router } from 'express';
+import {authenticate} from '../middleware/auth';
+import {bufferEvents,pollEvents} from '../socket/feed';
 import authRoutes from '../modules/auth/auth.routes';
 import usersRoutes from '../modules/users/users.routes';
 import socialRoutes from '../modules/social/social.routes';
@@ -19,6 +21,8 @@ import reviewsRoutes from '../modules/reviews/reviews.routes';
 
 /** Root API router — every feature module is mounted under /api here. */
 export const apiRouter = Router();
+apiRouter.post('/events/poll',authenticate,pollEvents);
+apiRouter.use(bufferEvents);
 
 apiRouter.get('/', (_req, res) =>
   res.json({ success: true, data: { name: 'Kushlov API', version: '1.0.0' } }),

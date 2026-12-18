@@ -56,6 +56,16 @@ test('SMS enrollment and passwordless sign-in', async (t) => {
   await mongoose.connect(process.env.MONGODB_URI);
   const app = express();
   app.use(express.json(), router);
+  const { authenticate } = require('../src/middleware/auth.ts');
+  const { bufferEvents, pollEvents, webChatFocused } = require('../src/socket/feed.ts');
+  const { emitToUser, emitToRoom } = require('../src/socket/io.ts');
+  app.post('/events/poll', authenticate, pollEvents);
+  if (!live)
+    app.post('/test-events', authenticate, bufferEvents, (req, res) => {
+      emitToUser(req.user.id, 'message:new', { text: 'private' });
+      emitToRoom('live:' + req.body.liveId, 'live:gift', { gift: 'rose' });
+      res.json({ data: true });
+    });
   app.use((e, req, res, next) => res.status(e.statusCode || 500).json({ message: e.message }));
   const server = app.listen(0, '127.0.0.1');
   t.after(() => server.close());
@@ -146,6 +156,35 @@ test('SMS enrollment and passwordless sign-in', async (t) => {
   await post('/sms/request', { phone: fresh }, 200);
   const signup = await post('/sms/verify', { phone: fresh, code }, 200);
   assert.equal(signup.user.authProvider, 'sms');
+  await t.test('personal and live events are isolated and focus expires on blur', async () => {
+    const { LiveParticipant } = require('../src/models/index.ts');
+    const liveId = String(new mongoose.Types.ObjectId());
+    await LiveParticipant.create({ liveStream: liveId, user: session.user.id });
+    await post('/events/poll', {}, 401);
+    const { cursor: since } = await post('/events/poll', {}, 200, accessToken);
+    await post('/test-events', { liveId }, 200, accessToken);
+    const room = { since, liveId };
+    const other = await post(
+      '/events/poll',
+      { ...room, user: session.user.id },
+      200,
+      signup.accessToken,
+    );
+    assert.deepEqual(other.events, []);
+    const own = await post(
+      '/events/poll',
+      { ...room, focus: liveId, tab: liveId },
+      200,
+      accessToken,
+    );
+    assert.deepEqual(
+      own.events.map((e) => e.event),
+      ['message:new', 'live:gift'],
+    );
+    assert.equal(await webChatFocused(session.user.id, liveId), true);
+    await post('/events/poll', { tab: liveId, focus: null }, 200, accessToken);
+    assert.equal(await webChatFocused(session.user.id, liveId), false);
+  });
   const collection = mongoose.connection.collection('smschallenges');
   await collection.updateOne({ _id: '+91' + phone }, { $set: { next: new Date(0) } });
   await post('/sms/request', { phone }, 200);

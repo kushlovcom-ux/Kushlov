@@ -5,6 +5,7 @@ import { ApiError } from '../../utils/ApiError';
 import { emitToUser } from '../../socket/io';
 import { notifyMessage } from '../../services/notification.service';
 import { isUserFocusedOnChat } from '../../services/chat-focus.service';
+import {webChatFocused} from '../../socket/feed';
 import { assertUsersCanConnect } from '../../services/location.service';
 import { spendDiamonds } from '../../services/wallet.service';
 import { peerKindForRoles, resolveMessageBilling, type CallPeerKind } from '../../services/pricing.service';
@@ -174,7 +175,7 @@ export async function createMessage(input: CreateMessageInput) {
       emitToUser(id, SocketEvents.MessageNew, populated);
       // Push only when recipient is not actively viewing this conversation
       // (Socket.IO still delivers MessageNew for in-app UI).
-      if (!isUserFocusedOnChat(id, conversation._id.toString())) {
+      if (!isUserFocusedOnChat(id, conversation._id.toString()) && !(await webChatFocused(id,conversation._id.toString()))) {
         await notifyMessage({
           userId: id,
           senderId: input.senderId,

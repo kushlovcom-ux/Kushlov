@@ -1,4 +1,5 @@
 import type { Server as IOServer } from 'socket.io';
+import { enqueue } from './feed';
 
 /**
  * Holds the Socket.io server instance so any part of the app (services,
@@ -18,9 +19,16 @@ export function getIO(): IOServer | null {
 /** Emit an event to a specific user's personal room. */
 export function emitToUser(userId: string, event: string, payload: unknown): void {
   io?.to(`user:${userId}`).emit(event, payload);
+  enqueue('user:' + userId, event, payload);
 }
 
 /** Emit an event to everyone in an arbitrary room (e.g. a live stream). */
-export function emitToRoom(room: string, event: string, payload: unknown): void {
+export function emitToRoom(
+  room: string,
+  event: string,
+  payload: unknown,
+  personalFanout = false,
+): void {
   io?.to(room).emit(event, payload);
+  if (!personalFanout) enqueue(room, event, payload);
 }

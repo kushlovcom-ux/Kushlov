@@ -84,7 +84,7 @@ async function emitLiveEvent(
   payload: unknown,
 ) {
   const liveId = live._id.toString();
-  emitToRoom(roomOf(liveId), event, payload);
+  emitToRoom(roomOf(liveId), event, payload, true);
 
   const targets = new Set<string>();
   targets.add(refId(live.host));
