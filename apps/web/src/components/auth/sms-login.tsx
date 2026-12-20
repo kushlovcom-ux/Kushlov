@@ -6,34 +6,41 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useState } from 'react';
 export function SmsLogin({ link = false }: { link?: boolean }) {
-  const [open, setOpen] = useState(false),
+  const [open, setOpen] = useState(!link),
     [phone, setPhone] = useState(''),
     [code, setCode] = useState(''),
     [sent, setSent] = useState(false),
     [busy, setBusy] = useState(false);
   const login = useLogin();
-  const label = link ? 'Link mobile number' : 'Continue with SMS';
+  const input = phone.trim();
+  const email = !link && input.includes('@');
+  const destination = email ? { email: input } : { phone: input.replace(/\s/g, '') };
   const hint = sent
-    ? 'Enter the KLPro Company code sent to +91 ' + phone + '. It expires in 5 minutes.'
+    ? (email
+        ? 'If registered, ' + input + ' will receive a code.'
+        : 'Enter the code sent to ' + input + '.') + ' Codes expire in 5 minutes.'
     : link
       ? 'Verify your number to sign in by SMS.'
-      : 'New numbers create a new account. To keep an existing account, sign in first and link your number in your profile.';
-  const action = sent ? (link ? 'Verify and link' : 'Verify and continue') : 'Send code';
+      : 'Use your registered email or Indian mobile number. New numbers create a new account.';
+  const action = sent ? (link ? 'Verify and link' : 'Verify and continue') : 'Send OTP';
   async function submit() {
     if (busy) return;
     setBusy(true);
     try {
       if (!sent) {
-        await api.post(link ? '/auth/sms/link/request' : '/auth/sms/request', { phone });
+        await api.post(
+          link ? '/auth/sms/link/request' : email ? '/auth/email-otp/request' : '/auth/sms/request',
+          destination,
+        );
         setSent(true);
       } else if (link) {
-        await api.post('/auth/sms/link/verify', { phone, code });
+        await api.post('/auth/sms/link/verify', { ...destination, code });
         toast.success('Mobile number linked');
         setOpen(false);
         setSent(false);
         setCode('');
         setPhone('');
-      } else await login.mutateAsync({ phone, code });
+      } else await login.mutateAsync({ ...destination, code });
     } catch (e) {
       if (link || !sent) toast.error(apiError(e));
     } finally {
@@ -47,15 +54,17 @@ export function SmsLogin({ link = false }: { link?: boolean }) {
 
   return (
     <div className="my-4 space-y-3">
-      <Button
-        type="button"
-        variant="outline"
-        className="w-full"
-        disabled={busy}
-        onClick={() => setOpen(!open)}
-      >
-        {open ? 'Cancel SMS verification' : label}
-      </Button>
+      {link && (
+        <Button
+          type="button"
+          variant="outline"
+          className="w-full"
+          disabled={busy}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? 'Cancel SMS verification' : 'Link mobile number'}
+        </Button>
+      )}
       {open && (
         <form
           className="space-y-3"
@@ -81,13 +90,14 @@ export function SmsLogin({ link = false }: { link?: boolean }) {
           ) : (
             <Input
               key="phone"
-              aria-label="Mobile number (+91)"
-              placeholder="Mobile number (+91)"
+              aria-label={link ? 'Mobile number (+91)' : 'Email or mobile number'}
+              placeholder={link ? 'Mobile number (+91)' : 'Email or mobile number'}
               required
-              type="tel"
-              autoComplete="tel-national"
-              pattern="[6-9][0-9]{9}"
-              maxLength={10}
+              type={link ? 'tel' : 'text'}
+              autoComplete={link ? 'tel-national' : 'username'}
+              autoCapitalize="none"
+              maxLength={link ? 10 : 254}
+              disabled={busy}
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
             />
@@ -97,7 +107,7 @@ export function SmsLogin({ link = false }: { link?: boolean }) {
           </Button>
           {sent && (
             <button type="button" className="text-sm underline" disabled={busy} onClick={reset}>
-              Change number or resend after 60 seconds
+              Go back or resend after 60 seconds
             </button>
           )}
         </form>

@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import {SmsLogin} from '@/components/auth/sms-login';
-import { useEffect } from 'react';
+import { SmsLogin } from '@/components/auth/sms-login';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -23,6 +23,7 @@ const schema = z.object({
 type Form = z.infer<typeof schema>;
 
 export default function LoginPage() {
+  const [passwordMode, setPasswordMode] = useState(false);
   const login = useLogin();
   const router = useRouter();
   const { accessToken, sessionChecked, user } = useAuthStore();
@@ -41,7 +42,12 @@ export default function LoginPage() {
           typeof window !== 'undefined'
             ? new URLSearchParams(window.location.search).get('next')
             : null;
-        if (next && next.startsWith('/') && !next.startsWith('/login') && !next.startsWith('/admin')) {
+        if (
+          next &&
+          next.startsWith('/') &&
+          !next.startsWith('/login') &&
+          !next.startsWith('/admin')
+        ) {
           router.replace(next);
         } else {
           router.replace('/discover');
@@ -71,27 +77,38 @@ export default function LoginPage() {
       <h1 className="text-2xl font-bold">Welcome back</h1>
       <p className="mt-1 text-sm text-white/50">Log in to continue to Kushlov.</p>
 
-      <form onSubmit={handleSubmit((v) => login.mutate(v))} className="mt-6 space-y-4">
-        <div className="space-y-1.5">
-          <Label htmlFor="email">Email</Label>
-          <Input id="email" type="email" placeholder="you@example.com" {...register('email')} />
-          {errors.email && <p className="text-xs text-red-400">{errors.email.message}</p>}
-        </div>
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="password">Password</Label>
-            <Link href="/forgot-password" className="text-xs text-brand-pink hover:underline">
-              Forgot?
-            </Link>
+      {passwordMode ? (
+        <form onSubmit={handleSubmit((v) => login.mutate(v))} className="mt-6 space-y-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="email">Email</Label>
+            <Input id="email" type="email" placeholder="you@example.com" {...register('email')} />
+            {errors.email && <p className="text-xs text-red-400">{errors.email.message}</p>}
           </div>
-          <PasswordInput id="password" placeholder="••••••••" {...register('password')} />
-          {errors.password && <p className="text-xs text-red-400">{errors.password.message}</p>}
-        </div>
-        <Button type="submit" className="w-full" loading={login.isPending}>
-          Log in
-        </Button>
-      </form>
-      <SmsLogin />
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="password">Password</Label>
+              <Link href="/forgot-password" className="text-xs text-brand-pink hover:underline">
+                Forgot?
+              </Link>
+            </div>
+            <PasswordInput id="password" placeholder="••••••••" {...register('password')} />
+            {errors.password && <p className="text-xs text-red-400">{errors.password.message}</p>}
+          </div>
+          <Button type="submit" className="w-full" loading={login.isPending}>
+            Log in
+          </Button>
+        </form>
+      ) : (
+        <SmsLogin />
+      )}
+      <Button
+        type="button"
+        variant="outline"
+        className="mt-3 w-full"
+        onClick={() => setPasswordMode(!passwordMode)}
+      >
+        {passwordMode ? 'Log in with OTP' : 'Log in with password'}
+      </Button>
 
       <div className="relative my-6">
         <div className="absolute inset-0 flex items-center">

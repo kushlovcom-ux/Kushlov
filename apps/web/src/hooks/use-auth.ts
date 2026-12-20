@@ -35,9 +35,19 @@ export function useLogin() {
   const router = useRouter();
   return useMutation({
     mutationFn: async (
-      payload: { email: string; password: string } | { phone: string; code: string },
+      payload:
+        | { email: string; password: string }
+        | { phone: string; code: string }
+        | { email: string; code: string },
     ) => {
-      const res = await api.post('phone' in payload ? '/auth/sms/verify' : '/auth/login', payload);
+      const res = await api.post(
+        'phone' in payload
+          ? '/auth/sms/verify'
+          : 'code' in payload
+            ? '/auth/email-otp/verify'
+            : '/auth/login',
+        payload,
+      );
       return res.data.data as AuthResult;
     },
     onSuccess: (data) => {

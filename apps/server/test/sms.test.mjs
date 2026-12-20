@@ -51,6 +51,7 @@ test('SMS enrollment and passwordless sign-in', async (t) => {
   if (live) {
     for (const key of Object.keys(process.env)) if (key.startsWith('SMS_')) delete process.env[key];
   }
+  if (!live) process.env.SMTP_HOST = 'smtp.invalid';
   const router = require('../src/modules/auth/auth.routes.ts').default;
   const { User } = require('../src/models/index.ts');
   await mongoose.connect(process.env.MONGODB_URI);
@@ -136,6 +137,20 @@ test('SMS enrollment and passwordless sign-in', async (t) => {
     password: await hashPassword(password),
   });
   const { accessToken } = await post('/login', { email, password }, 200);
+  let emailCode;
+  t.mock.method(require('nodemailer'), 'createTransport', () => ({
+    async sendMail(message) {
+      assert.equal(message.to, email);
+      emailCode = message.text.match(/\d{6}/)[0];
+    },
+  }));
+  await post('/email-otp/request', { email: email.toUpperCase() }, 200);
+  assert.ok(emailCode);
+  await post('/email-otp/request', { email }, 429);
+  await post('/email-otp/verify', { email, code: '000000' }, 400);
+  const emailSession = await post('/email-otp/verify', { email, code: emailCode }, 200);
+  assert.ok(emailSession.accessToken);
+  await post('/email-otp/verify', { email, code: emailCode }, 400);
   await post('/sms/link/request', { phone }, 200, accessToken);
   await post('/sms/link/verify', { phone, code }, 200, accessToken);
   await mongoose.connection

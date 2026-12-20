@@ -1,4 +1,6 @@
-import { randomInt, randomUUID, createHmac } from 'node:crypto';
+import { z } from 'zod';
+import { sendLoginCode } from '../../utils/mailer';
+import { randomInt, randomUUID, createHmac, timingSafeEqual } from 'node:crypto';
 import mongoose, { Schema } from 'mongoose';
 import { env } from '../../config/env';
 import { ApiError } from '../../utils/ApiError';
@@ -121,49 +123,56 @@ export async function requestSms(value: unknown, owner?: string) {
   if (owner && link && String(link._id) !== owner)
     throw ApiError.badRequest('Number already linked. Sign in with that number instead.');
   const scope = owner ? 'link:' + owner : 'login:' + (link ? link._id : 'new');
+  await issueCode(phone, scope, (code) => send(phone, code, config));
+}
+async function issueCode(key: string, scope: string, deliver: (code: string) => Promise<void>) {
   const code = String(randomInt(100000, 1000000)),
     nonce = randomUUID();
-  const now = Date.now();
+  // MongoDB also runs TTL cleanup. Use its clock across serverless workers.
   try {
-    await codes.updateOne(
-      { _id: phone, next: { $lte: new Date(now) } },
-      {
-        $set: {
-          nonce,
-          scope,
-          attempts: 0,
-          next: new Date(now + 60000),
-          expires: new Date(now + 300000),
+    const reserved = await codes.findOneAndUpdate(
+      { _id: key },
+      [
+        {
+          $replaceWith: {
+            $cond: [
+              { $gt: ['$next', '$$NOW'] },
+              '$$ROOT',
+              {
+                _id: key,
+                nonce,
+                scope,
+                attempts: 0,
+                next: { $add: ['$$NOW', 60000] },
+                expires: { $add: ['$$NOW', 300000] },
+              },
+            ],
+          },
         },
-        $unset: { digest: 1 },
-      },
-      { upsert: true },
+      ],
+      { upsert: true, new: true },
     );
+    if (reserved?.nonce !== nonce)
+      throw new ApiError(429, 'Wait a minute before requesting another code');
   } catch (e) {
     if (duplicate(e)) throw new ApiError(429, 'Wait a minute before requesting another code');
     throw e;
   }
-  await send(phone, code, config);
-  await codes.updateOne({ _id: phone, nonce }, { $set: { digest: hash(nonce, code) } });
+  await deliver(code);
+  const activation = await codes.updateOne({ _id: key, nonce }, [
+    { $set: { digest: hash(nonce, code), expires: { $add: ['$$NOW', 300000] } } },
+  ]);
+  if (activation.matchedCount !== 1)
+    throw new ApiError(503, 'Code could not be activated. Request a new code.');
 }
 export async function verifySms(value: unknown, code: unknown, owner?: string) {
   const phone = phoneOf(value);
-  const invalid = () => ApiError.badRequest('Invalid or expired code');
-  if (typeof code !== 'string' || !/^\d{6}$/.test(code)) throw invalid();
+  const digits = typeof code === 'string' ? code.trim() : '';
+  if (!/^\d{6}$/.test(digits)) throw ApiError.badRequest('Enter the six-digit code');
   await indexes();
   const link = await User.findOne({ verifiedPhone: phone }).select('_id');
   const scope = owner ? 'link:' + owner : 'login:' + (link ? link._id : 'new');
-  const filter = { _id: phone, scope, expires: { $gt: new Date() }, digest: { $exists: true } };
-  const challenge = await codes.findOneAndUpdate(
-    { ...filter, attempts: { $lt: 5 } },
-    { $inc: { attempts: 1 } },
-  );
-  if (!challenge?.nonce) throw invalid();
-  const consumed = await codes.updateOne(
-    { ...filter, nonce: challenge.nonce, digest: hash(challenge.nonce, code) },
-    { $unset: { digest: 1 } },
-  );
-  if (!consumed.modifiedCount) throw invalid();
+  await consumeCode(phone, scope, digits);
   if (owner) {
     try {
       const result = await User.updateOne(
@@ -178,4 +187,61 @@ export async function verifySms(value: unknown, code: unknown, owner?: string) {
     return { id: owner };
   }
   return { id: link ? String(link._id) : undefined, phone };
+}
+
+async function consumeCode(key: string, scope: string, digits: string) {
+  const challenge = await codes.findById(key).read('primary').lean();
+  const expired = () =>
+    ApiError.badRequest('No active code. Request a new code and use the latest code.');
+  if (!challenge?.nonce || !challenge.digest || challenge.scope !== scope) throw expired();
+  const locked = () => ApiError.badRequest('Too many attempts. Request a new code.');
+  if ((challenge.attempts ?? 0) >= 5) throw locked();
+  const candidate = hash(challenge.nonce, digits);
+  const matches =
+    challenge.digest.length === candidate.length &&
+    timingSafeEqual(Buffer.from(challenge.digest), Buffer.from(candidate));
+  // Bind both success and failure to this exact challenge. Concurrent resends,
+  // replay and a fifth failed attempt cannot consume or update a newer code.
+  const result = await codes.updateOne(
+    {
+      _id: key,
+      scope,
+      nonce: challenge.nonce,
+      digest: challenge.digest,
+      attempts: { $lt: 5 },
+      $expr: { $gt: ['$expires', '$$NOW'] },
+    },
+    matches ? { $unset: { digest: 1 } } : { $inc: { attempts: 1 } },
+  );
+  if (result.modifiedCount !== 1) throw expired();
+  if (!matches) {
+    if (challenge.attempts === 4) throw locked();
+    throw ApiError.badRequest('Code does not match. Check the latest message and try again.');
+  }
+}
+async function emailAccount(value: unknown) {
+  const parsed = z.string().trim().max(254).email().toLowerCase().safeParse(value);
+  if (!parsed.success) throw ApiError.badRequest('Enter a valid email address');
+  const email = parsed.data;
+  await indexes();
+  const user = await User.findOne({ email, authProvider: { $ne: 'sms' }, role: { $ne: 'admin' } });
+  return { user, email, key: 'email:' + email, scope: 'email-login:' + user?._id };
+}
+export async function requestEmail(value: unknown) {
+  const { user, email, key, scope } = await emailAccount(value);
+  if (user)
+    await issueCode(key, scope, async (code) => {
+      try {
+        await sendLoginCode(email, code);
+      } catch {
+        throw new ApiError(503, 'Email delivery failed. Try again in a minute.');
+      }
+    });
+}
+export async function verifyEmail(value: unknown, code: unknown) {
+  const { user, key, scope } = await emailAccount(value);
+  const digits = typeof code === 'string' ? code.trim() : '';
+  if (!/^\d{6}$/.test(digits)) throw ApiError.badRequest('Enter the six-digit code');
+  await consumeCode(key, scope, digits);
+  return user;
 }

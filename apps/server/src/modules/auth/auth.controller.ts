@@ -22,7 +22,7 @@ import {
 } from '../../config/firebase';
 import { generateUniqueUsername } from '../../services/username.service';
 import { uploadBuffer } from '../../services/media.service';
-import { requestSms, verifySms } from './sms';
+import { requestEmail, verifyEmail, requestSms, verifySms } from './sms';
 
 function issueTokens(user: { id: string; role: Role; tokenVersion: number }) {
   const payload = { sub: user.id, role: user.role, tokenVersion: user.tokenVersion };
@@ -102,6 +102,28 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
       ? 'Host account created. Complete verification to go live.'
       : 'Registered successfully',
   );
+});
+
+export const emailRequest = asyncHandler(async (req: Request, res: Response) => {
+  await requestEmail(req.body?.email);
+  return ok(res, null, 'If eligible, a code will arrive shortly');
+});
+export const emailVerify = asyncHandler(async (req: Request, res: Response) => {
+  const user = await verifyEmail(req.body?.email, req.body?.code);
+  if (!user || user.role === Role.Admin)
+    throw ApiError.unauthorized('Use your usual sign-in method');
+  assertAccountAllowed(user);
+
+  user.lastLoginAt = new Date();
+  await user.save();
+
+  const tokens = issueTokens({
+    id: user._id.toString(),
+    role: user.role,
+    tokenVersion: user.tokenVersion,
+  });
+  setRefreshCookie(res, tokens.refreshToken);
+  return ok(res, { user: (user as any).toPublic(), ...tokens }, 'Logged in');
 });
 
 export const smsRequest = asyncHandler(async (req: Request, res: Response) => {

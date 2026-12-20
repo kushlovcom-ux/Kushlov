@@ -26,6 +26,7 @@ function getTransport(): Transporter | null {
   transporter = nodemailer.createTransport({
     host: env.SMTP_HOST,
     port: env.SMTP_PORT ?? 587,
+    requireTLS: Boolean(env.SMTP_USER),
     secure: (env.SMTP_PORT ?? 587) === 465,
     auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined,
   });
@@ -34,7 +35,10 @@ function getTransport(): Transporter | null {
 
 /** Strip wrapping quotes Vercel/env files sometimes keep. */
 function sanitizeFrom(raw: string | undefined): string {
-  const cleaned = (raw ?? '').trim().replace(/^["']|["']$/g, '').trim();
+  const cleaned = (raw ?? '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .trim();
   return cleaned || RESEND_TEST_FROM;
 }
 
@@ -68,6 +72,18 @@ function escapeHtml(value: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+export async function sendLoginCode(to: string, code: string) {
+  const transport = getTransport();
+  if (!transport) throw Error('SMTP unavailable');
+  await transport.sendMail({
+    from: sanitizeFrom(env.MAIL_FROM),
+    to,
+    subject: 'Your Kushlov login code',
+    text:
+      'Your Kushlov login code is ' + code + '. It expires in 5 minutes. Never share this code.',
+  });
 }
 
 export async function sendMail(opts: {
@@ -110,7 +126,10 @@ export async function sendMail(opts: {
 
   const transport = getTransport();
   if (!transport) {
-    logger.info({ to: opts.to, subject: opts.subject }, '📧 [DEV] Email (no Resend/SMTP configured)');
+    logger.info(
+      { to: opts.to, subject: opts.subject },
+      '📧 [DEV] Email (no Resend/SMTP configured)',
+    );
     logger.debug({ html: opts.html }, 'Email body');
     return;
   }
