@@ -4,14 +4,14 @@ import { MarketingContentPage } from '@/components/layout/marketing-content-page
 import { Button } from '@/components/ui/button';
 
 export const metadata: Metadata = {
-  title: 'Privacy Policy | Kushlov',
+  title: 'Privacy Policy',
   description: 'How Kushlov collects, uses, and protects your personal information.',
 };
 
 const sections = [
   {
     title: '1. Who we are',
-    body: 'Kushlov (“we”, “us”, “our”) operates the Kushlov website, apps, and related services for dating, messaging, calls, gifts, and live streaming. Our operations are based in Delhi NCR, India. Contact: kushlov.com@gmail.com · +91 8708554437.',
+    body: 'KLPro (OPC) Private Limited operates Kushlov. Contact kushlov.com@gmail.com for privacy questions and grievances.',
   },
   {
     title: '2. Information we collect',
@@ -19,11 +19,11 @@ const sections = [
   },
   {
     title: '3. How we use information',
-    body: 'We use your data to provide and improve Kushlov, match and discover nearby users, power chat/calls/live, process diamonds/gifts/withdrawals, verify hosts, prevent fraud and abuse, send service notices, and comply with law. We do not sell your personal information.',
+    body: 'We use your data to provide and improve Kushlov, match and discover nearby users, power chat/calls/live, process diamonds/gifts/withdrawals, verify hosts, prevent fraud and abuse, send service notices, and comply with law. We use email or SMS providers to deliver sign-in codes. With your permission, camera and microphone access enables video, voice and live features. We do not sell your personal information.',
   },
   {
     title: '4. Sharing',
-    body: 'We may share data with service providers (hosting, payments, analytics, LiveKit for realtime media), other users according to your profile and activity (e.g. display name on live chat), and authorities when required by law or to protect safety. Aggregated or anonymized data may be used for analytics.',
+    body: 'Razorpay processes web checkout details. We use order and transaction IDs, amounts and payment status to credit wallets, resolve disputes and issue refunds. We may share data with service providers (hosting, payments, analytics, LiveKit for realtime media), other users according to your profile and activity (e.g. display name on live chat), and authorities when required by law or to protect safety. Aggregated or anonymized data may be used for analytics.',
   },
   {
     title: '5. Cookies & similar tech',
@@ -39,7 +39,7 @@ const sections = [
   },
   {
     title: '8. Your rights',
-    body: 'Depending on applicable law, you may request access, correction, deletion, or restriction of your personal data, or object to certain processing. Contact kushlov.com@gmail.com to exercise these rights. You may also close your account from settings where available.',
+    body: 'Depending on applicable law, you may request access, correction, deletion, or restriction of your personal data, or object to certain processing. Contact kushlov.com@gmail.com to exercise these rights. To request account deletion, email us from your registered address or follow the account deletion instructions below.',
   },
   {
     title: '9. Children',
@@ -61,7 +61,7 @@ export default function PrivacyPolicyPage() {
       title="Privacy Policy"
       subtitle="How we collect, use, and protect your information on Kushlov."
     >
-      <p className="text-sm text-white/45">Last updated: July 2026</p>
+      <p className="text-sm text-white/45">Last updated: December 2026</p>
 
       {sections.map((s) => (
         <section key={s.title}>
@@ -81,7 +81,6 @@ export default function PrivacyPolicyPage() {
           <a href="tel:+918708554437" className="text-brand-pink hover:underline">
             +91 8708554437
           </a>{' '}
-          · Delhi NCR, India
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <Link href="/cookies">
@@ -92,6 +91,15 @@ export default function PrivacyPolicyPage() {
           </Link>
         </div>
       </section>
+      <Link className="inline-block text-brand-pink" href="/account-deletion">
+        Request account deletion
+      </Link>
+      <p>
+        <Link className="text-brand-pink underline" href="/contact#grievance">
+          Contact the Grievance Officer
+        </Link>{' '}
+        for complaints or to request a review.
+      </p>
     </MarketingContentPage>
   );
 }

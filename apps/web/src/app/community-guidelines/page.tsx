@@ -4,7 +4,7 @@ import { MarketingContentPage } from '@/components/layout/marketing-content-page
 import { Button } from '@/components/ui/button';
 
 export const metadata: Metadata = {
-  title: 'Community Guidelines | Kushlov',
+  title: 'Community Guidelines',
   description: 'Rules that keep Kushlov safe, respectful, and fun for everyone.',
 };
 
@@ -66,11 +66,10 @@ export default function CommunityGuidelinesPage() {
       <section>
         <h2 className="text-xl font-semibold text-white">Report a problem</h2>
         <p className="mt-2">
-          If you see something that breaks these guidelines, report it in-app or contact us at{' '}
-          <a
-            href="mailto:kushlov.com@gmail.com"
-            className="text-brand-pink hover:underline"
-          >
+          Never request a password, OTP or payment PIN. Gifts must be voluntary. Report coercion,
+          extortion and requests for off-platform payments. If you see something that breaks these
+          guidelines, report it in-app or contact us at{' '}
+          <a href="mailto:kushlov.com@gmail.com" className="text-brand-pink hover:underline">
             kushlov.com@gmail.com
           </a>{' '}
           /{' '}
@@ -90,8 +89,8 @@ export default function CommunityGuidelinesPage() {
       </section>
 
       <section className="rounded-2xl border border-white/10 bg-card/40 p-5 text-sm text-white/50">
-        Last updated: July 2026. We may update these guidelines as Kushlov grows. Continued use of
-        the platform means you accept the latest version.
+        Last updated: December 2026. We may update these guidelines as Kushlov grows. Continued use
+        of the platform means you accept the latest version.
       </section>
     </MarketingContentPage>
   );

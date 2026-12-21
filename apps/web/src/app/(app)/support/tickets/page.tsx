@@ -108,7 +108,11 @@ export default function ContactPage() {
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="subject">Subject</Label>
-                <Input id="subject" placeholder="Brief summary of your inquiry" {...register('subject')} />
+                <Input
+                  id="subject"
+                  placeholder="Brief summary of your inquiry"
+                  {...register('subject')}
+                />
                 {errors.subject && <p className="text-xs text-red-400">{errors.subject.message}</p>}
               </div>
               <div className="space-y-1.5">
@@ -166,7 +170,10 @@ export default function ContactPage() {
                 <div key={inq._id} className="rounded-xl border border-white/10 bg-card/50 p-4">
                   <div className="flex items-start justify-between gap-2">
                     <p className="text-sm font-medium">{inq.subject}</p>
-                    <Badge variant={statusVariant(inq.status) as any} className="shrink-0 capitalize">
+                    <Badge
+                      variant={statusVariant(inq.status) as any}
+                      className="shrink-0 capitalize"
+                    >
                       {inq.status.replace('_', ' ')}
                     </Badge>
                   </div>

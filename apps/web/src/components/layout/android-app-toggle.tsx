@@ -5,8 +5,7 @@ import { usePathname } from 'next/navigation';
 import { Smartphone } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-const APK_HREF = '/kushlov.apk';
-const APK_NAME = 'kushlov.apk';
+const testingUrl = 'https://play.google.com/apps/internaltest/4700809039333441787';
 const STORAGE_KEY = 'kushlov.androidToggle.pos.v2';
 
 const WIDTH = 88;
@@ -53,27 +52,21 @@ function savePos(pos: Pos) {
   }
 }
 
-function startApkDownload() {
-  const link = document.createElement('a');
-  link.href = APK_HREF;
-  link.download = APK_NAME;
-  link.rel = 'noopener';
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-}
-
 function shouldHide(pathname: string | null): boolean {
   if (!pathname) return false;
+  // Keep the floating download control clear of prices, forms and policy text.
+  if (
+    /^\/(about|contact|help|pricing|account-deletion|refund-policy|shipping-policy|terms|privacy|safety|cookies|host-agreement|community-guidelines|careers|support\/tickets)\/?$/.test(
+      pathname,
+    )
+  )
+    return true;
   if (pathname.startsWith('/admin')) return true;
   if (/^\/live\/[^/]+$/.test(pathname)) return true;
   return false;
 }
 
-/**
- * Premium floating Android download control. Drag to reposition; tap (without
- * dragging) downloads the APK. Position is remembered in localStorage.
- */
+// Drag to reposition or activate to open the Google Play testing invitation.
 export function AndroidAppToggle() {
   const pathname = usePathname();
   const [ready, setReady] = useState(false);
@@ -81,6 +74,7 @@ export function AndroidAppToggle() {
   const [armed, setArmed] = useState(false);
   const [dragging, setDragging] = useState(false);
 
+  const suppressClick = useRef(false);
   const posRef = useRef(pos);
   const dragRef = useRef<{
     pointerId: number;
@@ -108,6 +102,7 @@ export function AndroidAppToggle() {
 
   const onPointerDown = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return;
+    suppressClick.current = false;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
       pointerId: event.pointerId,
@@ -141,16 +136,13 @@ export function AndroidAppToggle() {
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
     const jumped = Math.hypot(dx, dy) >= 8;
+    suppressClick.current = drag.moved || jumped || event.type === 'pointercancel';
     if (drag.moved || jumped) {
       const next = clampPos({ x: drag.originX + dx, y: drag.originY + dy });
       setPos(next);
       savePos(next);
       return;
     }
-
-    setArmed(true);
-    startApkDownload();
-    window.setTimeout(() => setArmed(false), 1600);
   }, []);
 
   if (!ready || shouldHide(pathname)) return null;
@@ -162,8 +154,13 @@ export function AndroidAppToggle() {
     >
       <button
         type="button"
-        aria-label={armed ? 'Downloading Kushlov Android app' : 'Download Kushlov Android app'}
-        aria-pressed={armed}
+        aria-label="Join Kushlov Android internal testing on Google Play"
+        onClick={(event) => {
+          if (event.detail && suppressClick.current) return;
+          window.open(testingUrl, '_blank', 'noopener,noreferrer');
+          setArmed(true);
+          window.setTimeout(() => setArmed(false), 1600);
+        }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={finishPointer}
@@ -175,7 +172,10 @@ export function AndroidAppToggle() {
         )}
         style={dragging ? undefined : { animation: 'apk-float 2.8s ease-in-out infinite' }}
       >
-        <span className="relative flex items-center justify-center" style={{ width: CIRCLE, height: CIRCLE }}>
+        <span
+          className="relative flex items-center justify-center"
+          style={{ width: CIRCLE, height: CIRCLE }}
+        >
           <span
             aria-hidden
             className="apk-ring pointer-events-none absolute inset-0 rounded-full border-2 border-brand-pink/70"
@@ -206,7 +206,9 @@ export function AndroidAppToggle() {
           >
             <Smartphone
               className="apk-icon h-7 w-7 text-white"
-              style={{ animation: dragging || armed ? undefined : 'apk-icon 2.6s ease-in-out infinite' }}
+              style={{
+                animation: dragging || armed ? undefined : 'apk-icon 2.6s ease-in-out infinite',
+              }}
             />
           </span>
         </span>
@@ -214,7 +216,7 @@ export function AndroidAppToggle() {
           className="apk-label text-center text-[11px] font-semibold leading-tight text-white drop-shadow-[0_1px_6px_rgba(0,0,0,0.8)]"
           style={{ animation: dragging ? undefined : 'apk-label 2.4s ease-in-out infinite' }}
         >
-          {armed ? 'Downloading…' : 'Get The App'}
+          {armed ? 'Opening…' : 'Get The App'}
         </span>
       </button>
     </div>

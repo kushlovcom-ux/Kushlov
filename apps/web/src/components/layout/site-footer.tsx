@@ -1,176 +1,110 @@
 import Link from 'next/link';
-import { Facebook, Instagram, Youtube, Mail, MapPin, Phone, Smartphone } from 'lucide-react';
+import { Facebook, Instagram, Youtube } from 'lucide-react';
 import { Logo } from '@kushlov/ui';
+import { business } from '@/lib/business';
 
-const APK_HREF = '/kushlov.apk';
-
-const productLinks = [
-  { label: 'Discover', href: '/discover' },
-  { label: 'Live Streams', href: '/live' },
-  { label: 'Matches', href: '/matches' },
-  { label: 'Wallet & Gifts', href: '/wallet' },
-  { label: 'Download Android app', href: APK_HREF, download: 'kushlov.apk' },
-];
-
-const companyLinks = [
-  { label: 'About Kushlov', href: '/#features' },
-  { label: 'Become a Host', href: '/register' },
-  { label: 'Safety Center', href: '/contact' },
-  { label: 'Careers', href: '/careers' },
-];
-
-const supportLinks = [
-  { label: 'Contact Us', href: '/contact' },
-  { label: 'Help Center', href: '/contact' },
-  { label: 'Community Guidelines', href: '/community-guidelines' },
-  { label: 'Report an Issue', href: '/contact' },
-];
-
-const legalLinks = [
-  { label: 'Privacy Policy', href: '/privacy' },
-  { label: 'Terms of Service', href: '/terms' },
-  { label: 'Cookie Policy', href: '/cookies' },
-  { label: 'Host Agreement', href: '/host-agreement' },
-];
+const groups = {
+  Explore: [
+    ['Discover people', '/discover'],
+    ['Live streams', '/live'],
+    ['My matches', '/matches'],
+    ['Diamond prices', '/pricing'],
+    ['Wallet & gifts', '/wallet'],
+  ],
+  Kushlov: [
+    ['About us', '/about'],
+    ['Community guidelines', '/community-guidelines'],
+    ['Host agreement', '/host-agreement'],
+    ['Careers', '/careers'],
+    ['Contact us', '/contact'],
+  ],
+  Support: [
+    ['Help center', '/help'],
+    ['Safety center', '/safety'],
+    ['Report a concern', '/contact#message'],
+    ['Digital delivery', '/shipping-policy'],
+    ['Delete account', '/account-deletion'],
+  ],
+} as const;
 
 const social = [
-  {
-    label: 'Instagram',
-    href: 'https://www.instagram.com/khus655940?igsh=MWk0ZWs2NTc5ZHpzdQ==&utm_source=ig_contact_invite',
-    icon: Instagram,
-  },
-  {
-    label: 'Facebook',
-    href: 'https://www.facebook.com/share/19QLco38K6/',
-    icon: Facebook,
-  },
-  {
-    label: 'YouTube',
-    href: 'https://youtube.com/@kushlov-x7o?si=kK5H3PELQrLuFZp8',
-    icon: Youtube,
-  },
-];
+  ['YouTube', 'https://youtube.com/@kushlov-x7o', Youtube],
+  ['Instagram', 'https://www.instagram.com/khus655940/', Instagram],
+  ['Facebook', 'https://www.facebook.com/share/19QLco38K6/', Facebook],
+] as const;
 
 export function SiteFooter() {
   return (
-    <footer className="mt-20 border-t border-white/10 bg-card/30">
-      <div className="container py-16">
-        <div className="grid gap-12 lg:grid-cols-12">
-          {/* Brand column */}
-          <div className="lg:col-span-4">
-            <Link href="/" aria-label="Kushlov home" className="inline-flex">
-              <Logo size={36} />
+    <footer className="mt-12 bg-white text-slate-600">
+      <div className="container max-w-6xl px-5 pt-12 sm:px-8">
+        <div className="grid grid-cols-2 gap-x-5 gap-y-8 pb-10 sm:grid-cols-3 lg:grid-cols-[1.45fr_1fr_1fr_1fr] lg:gap-12">
+          <div className="col-span-full lg:col-span-1">
+            <Link href="/" className="inline-flex" aria-label="Kushlov home">
+              <Logo size={28} />
             </Link>
-            <p className="mt-4 max-w-sm text-sm leading-relaxed text-white/55">
-              Kushlov is a premium dating and live-streaming platform where people meet, match,
-              chat, call, and go live — all in one beautiful experience.
+            <p className="mt-3 max-w-[17rem] text-sm leading-5">
+              Meet new people, join live streams and find your match on Kushlov. For ages 18+.
             </p>
-            <div className="mt-6 space-y-2 text-sm text-white/45">
-              <p className="flex items-center gap-2">
-                <Mail className="h-4 w-4 shrink-0 text-brand-pink" />
-                <a href="mailto:kushlov.com@gmail.com" className="hover:text-brand-pink">
-                  kushlov.com@gmail.com
-                </a>
-              </p>
-              <p className="flex items-center gap-2">
-                <Phone className="h-4 w-4 shrink-0 text-brand-pink" />
-                <a href="tel:+918708554437" className="hover:text-brand-pink">
-                  +91 8708554437
-                </a>
-              </p>
-              <p className="flex items-center gap-2">
-                <MapPin className="h-4 w-4 shrink-0 text-brand-pink" />
-                Delhi NCR, India
-              </p>
-            </div>
-            <a
-              href={APK_HREF}
-              download="kushlov.apk"
-              className="mt-6 inline-flex items-center gap-2 rounded-xl border border-brand-pink/40 bg-brand-pink/15 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:border-brand-pink hover:bg-brand-pink/25"
-            >
-              <Smartphone className="h-4 w-4 shrink-0" />
-              Download Android app
-            </a>
-            <div className="mt-6 flex gap-3">
-              {social.map(({ label, href, icon: Icon }) => (
+            <div className="my-4 flex gap-2">
+              {social.map(([label, href, Icon]) => (
                 <a
                   key={label}
+                  aria-label={label}
                   href={href}
                   target="_blank"
                   rel="noopener noreferrer"
-                  aria-label={label}
-                  className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-white/60 transition-colors hover:border-brand-pink/40 hover:bg-brand-pink/10 hover:text-white"
+                  className="grid size-9 place-items-center rounded-full border border-slate-200 transition-colors hover:bg-slate-100 hover:text-slate-950"
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon size={16} />
                 </a>
               ))}
             </div>
+            <a
+              href="https://play.google.com/store/apps/details?id=com.kushlov.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-2 rounded-lg bg-black px-3 py-1.5 text-white hover:bg-slate-800"
+            >
+              <svg aria-hidden="true" width="22" height="24" viewBox="0 0 22 24">
+                <path fill="#4285f4" d="M1 1L12 12 1 23Z" />
+                <path fill="#34a853" d="M1 1Q2 0 4 1L16 8 12 12Z" />
+                <path fill="#fbbc04" d="M16 8L21 11Q22 12 21 13L16 16 12 12Z" />
+                <path fill="#ea4335" d="M1 23L12 12 16 16 4 23Q2 24 1 23Z" />
+              </svg>
+              <span className="text-base font-medium leading-5">
+                <span className="block text-[9px] uppercase leading-3">Get it on</span>Google Play
+              </span>
+            </a>
           </div>
-
-          {/* Link columns */}
-          <div className="grid gap-8 sm:grid-cols-2 lg:col-span-8 lg:grid-cols-3">
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80">Product</h3>
-              <ul className="mt-4 space-y-3">
-                {productLinks.map((link) => (
-                  <li key={link.label}>
-                    {'download' in link && link.download ? (
-                      <a
-                        href={link.href}
-                        download={link.download}
-                        className="text-sm text-white/50 transition-colors hover:text-brand-pink"
-                      >
-                        {link.label}
-                      </a>
-                    ) : (
-                      <Link href={link.href} className="text-sm text-white/50 transition-colors hover:text-brand-pink">
-                        {link.label}
-                      </Link>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80">Company</h3>
-              <ul className="mt-4 space-y-3">
-                {companyLinks.map((link) => (
-                  <li key={link.label}>
-                    <Link href={link.href} className="text-sm text-white/50 transition-colors hover:text-brand-pink">
-                      {link.label}
+          {Object.entries(groups).map(([title, links]) => (
+            <nav key={title} aria-label={title}>
+              <h2 className="mb-4 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-700">
+                {title}
+              </h2>
+              <ul className="space-y-2.5 text-sm">
+                {links.map(([label, href]) => (
+                  <li key={href}>
+                    <Link href={href} className="hover:text-pink-700">
+                      {label}
                     </Link>
                   </li>
                 ))}
               </ul>
-            </div>
-            <div>
-              <h3 className="text-sm font-semibold uppercase tracking-wider text-white/80">Support</h3>
-              <ul className="mt-4 space-y-3">
-                {supportLinks.map((link) => (
-                  <li key={link.label}>
-                    <Link href={link.href} className="text-sm text-white/50 transition-colors hover:text-brand-pink">
-                      {link.label}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
+            </nav>
+          ))}
         </div>
-      </div>
-
-      {/* Bottom bar */}
-      <div className="border-t border-white/10">
-        <div className="container flex flex-col items-center justify-between gap-4 py-6 text-sm text-white/40 md:flex-row">
-          <p>© {new Date().getFullYear()} Kushlov Technologies. All rights reserved.</p>
-          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
-            {legalLinks.map((link) => (
-              <Link key={link.label} href={link.href} className="hover:text-white/70">
-                {link.label}
-              </Link>
-            ))}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 py-5 text-xs">
+          <div className="flex flex-wrap gap-x-3 gap-y-2">
+            <span>© Kushlov {new Date().getFullYear()}</span>
+            <a href={'mailto:' + business.email}>{business.email}</a>
+            <a href={'tel:' + business.phone.replaceAll(' ', '')}>{business.phone}</a>
           </div>
-          <p className="text-xs">Made with ♥ for meaningful connections</p>
+          <nav aria-label="Policies" className="flex flex-wrap gap-4 hover:[&_a:hover]:underline">
+            <Link href="/terms">Terms</Link>
+            <Link href="/privacy">Privacy</Link>
+            <Link href="/refund-policy">Refunds</Link>
+            <Link href="/cookies">Cookies</Link>
+          </nav>
         </div>
       </div>
     </footer>

@@ -11,7 +11,7 @@ import { AuthUserMenu } from '@/components/layout/auth-user-menu';
 function GuestNav() {
   return (
     <>
-      <Link href="/login?next=/contact">
+      <Link href="/contact" aria-label="Contact us">
         <Button variant="ghost" className="gap-2">
           <Mail className="h-4 w-4" />
           <span className="hidden sm:inline">Contact Us</span>
@@ -41,9 +41,16 @@ export function LandingHeader() {
       suppressHydrationWarning
     >
       <Link href="/" aria-label="Kushlov home" className="inline-flex min-w-0 shrink">
-        <Logo size={28} withWordmark className="[&_span]:text-lg sm:[&_span]:text-xl" />
+        <Logo
+          size={28}
+          withWordmark
+          className="max-[420px]:[&_span]:hidden [&_span]:text-lg sm:[&_span]:text-xl"
+        />
       </Link>
-      <nav className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-3" suppressHydrationWarning>
+      <nav
+        className="flex min-w-0 shrink-0 items-center gap-1 sm:gap-3 max-[420px]:[&_button]:px-2"
+        suppressHydrationWarning
+      >
         {!ready ? (
           <GuestNav />
         ) : isLoggedIn ? (

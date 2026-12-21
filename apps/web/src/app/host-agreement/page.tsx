@@ -4,8 +4,9 @@ import { MarketingContentPage } from '@/components/layout/marketing-content-page
 import { Button } from '@/components/ui/button';
 
 export const metadata: Metadata = {
-  title: 'Host Agreement | Kushlov',
-  description: 'Terms for approved Kushlov hosts who go live, take calls, and earn on the platform.',
+  title: 'Host Agreement',
+  description:
+    'Terms for approved Kushlov hosts who go live, take calls, and earn on the platform.',
 };
 
 const sections = [
@@ -27,7 +28,7 @@ const sections = [
   },
   {
     title: '5. Earnings, gifts & withdrawals',
-    body: 'Hosts may earn from gifts, paid interactions, or programs we publish. Balances, conversion rates, fees, and withdrawal rules are defined in-app or in host communications and may change. Withdrawals require a valid payout method and may be delayed for fraud or compliance review. Taxes on your earnings are your responsibility.',
+    body: 'Purchased diamonds are separate from host earnings. Eligible hosts may earn gold from gifts, paid interactions, or programs we publish. Balances, conversion rates, fees, and withdrawal rules are defined in-app or in host communications and may change. Check your available gold, conversion rate, fees and payout details before submitting a withdrawal. Withdrawals require a valid payout method and may be delayed for fraud or compliance review. Taxes on your earnings are your responsibility.',
   },
   {
     title: '6. Platform fees',
@@ -61,7 +62,7 @@ export default function HostAgreementPage() {
       title="Host Agreement"
       subtitle="Rules and expectations for approved Kushlov hosts and co-hosts."
     >
-      <p className="text-sm text-white/45">Last updated: July 2026</p>
+      <p className="text-sm text-white/45">Last updated: December 2026</p>
 
       {sections.map((s) => (
         <section key={s.title}>
@@ -81,7 +82,6 @@ export default function HostAgreementPage() {
           <a href="tel:+918708554437" className="text-brand-pink hover:underline">
             +91 8708554437
           </a>{' '}
-          · Delhi NCR, India
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <Link href="/become-host">

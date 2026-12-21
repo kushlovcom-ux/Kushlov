@@ -33,7 +33,7 @@ const nav = [
   { href: '/live', label: 'Live', icon: Radio },
   { href: '/wallet', label: 'Wallet', icon: Wallet },
   { href: '/notifications', label: 'Notifications', icon: Bell },
-  { href: '/contact', label: 'Contact Us', icon: Mail },
+  { href: '/support/tickets', label: 'Contact Us', icon: Mail },
 ];
 
 export function AppNav() {
@@ -53,7 +53,9 @@ export function AppNav() {
         aria-label={badge > 0 ? `${label}, ${badge} unread` : label}
         className={cn(
           'relative flex items-center gap-3 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors',
-          active ? 'bg-brand-gradient text-white' : 'text-white/60 hover:bg-white/5 hover:text-white',
+          active
+            ? 'bg-brand-gradient text-white'
+            : 'text-white/60 hover:bg-white/5 hover:text-white',
         )}
       >
         <span className="relative shrink-0">
@@ -83,8 +85,7 @@ export function AppNav() {
       <nav className="mt-4 min-h-0 flex-1 space-y-1 overflow-y-auto no-scrollbar">
         {nav.map((n) => item(n.href, n.label, n.icon, navBadgeForHref(n.href, badges)))}
         {/* Normal users + unapproved hosts (incl. need-more-info) can open verification */}
-        {(user?.role === 'user' ||
-          (user?.role === 'host' && !user?.isHostApproved)) &&
+        {(user?.role === 'user' || (user?.role === 'host' && !user?.isHostApproved)) &&
           item(
             '/become-host',
             user?.role === 'host' ? 'Host verification' : 'Become a Host',

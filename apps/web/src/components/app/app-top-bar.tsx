@@ -14,7 +14,7 @@ import { AppSearchBar } from '@/components/app/app-search-bar';
 export function AppTopBar({ mobileVisible = true }: { mobileVisible?: boolean }) {
   const pathname = usePathname();
   const badges = useNavBadges();
-  const contactActive = pathname === '/contact' || pathname.startsWith('/contact/');
+  const contactActive = pathname === '/support/tickets' || pathname.startsWith('/support/tickets/');
 
   return (
     <header
@@ -37,7 +37,7 @@ export function AppTopBar({ mobileVisible = true }: { mobileVisible?: boolean })
         {/* Discover has its own search — keep top-bar search off phones so Open app fits */}
         <AppSearchBar className="hidden md:block" />
         <Link
-          href="/contact"
+          href="/support/tickets"
           className={cn(
             'hidden items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition-colors sm:flex',
             contactActive
@@ -60,7 +60,10 @@ export function AppTopBar({ mobileVisible = true }: { mobileVisible?: boolean })
           <Bell className="h-4 w-4 shrink-0" />
           <span className="hidden lg:inline">Alerts</span>
           {badges.notifications > 0 && (
-            <NavBadge count={badges.notifications} className="absolute -right-0.5 -top-0.5 lg:static" />
+            <NavBadge
+              count={badges.notifications}
+              className="absolute -right-0.5 -top-0.5 lg:static"
+            />
           )}
         </Link>
         <AuthUserMenu compact />

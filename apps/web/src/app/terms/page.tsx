@@ -4,14 +4,14 @@ import { MarketingContentPage } from '@/components/layout/marketing-content-page
 import { Button } from '@/components/ui/button';
 
 export const metadata: Metadata = {
-  title: 'Terms of Service | Kushlov',
+  title: 'Terms of Service',
   description: 'The terms that govern your use of the Kushlov platform.',
 };
 
 const sections = [
   {
     title: '1. Agreement',
-    body: 'By creating an account or using Kushlov (website, apps, and services), you agree to these Terms of Service, our Privacy Policy, Cookie Policy, and Community Guidelines. If you do not agree, do not use Kushlov.',
+    body: 'KLPro (OPC) Private Limited operates Kushlov. By creating an account or using Kushlov (website, apps, and services), you agree to these Terms of Service, our Privacy Policy, Cookie Policy, and Community Guidelines. If you do not agree, do not use Kushlov.',
   },
   {
     title: '2. Eligibility',
@@ -23,11 +23,11 @@ const sections = [
   },
   {
     title: '4. Accounts & conduct',
-    body: 'You agree to follow our Community Guidelines. You may not harass others, impersonate anyone, spam, scam, share illegal or non-consensual content, reverse engineer the service, or interfere with platform security. We may suspend or terminate accounts that violate these Terms.',
+    body: 'Keep your password and one-time login codes private. Report unauthorised use to support. You agree to follow our Community Guidelines. You may not harass others, impersonate anyone, spam, scam, share illegal or non-consensual content, reverse engineer the service, or interfere with platform security. We may suspend or terminate accounts that violate these Terms.',
   },
   {
     title: '5. Virtual currency, gifts & payments',
-    body: 'Diamonds, gold, gifts, and similar balances are licensed digital items for use on Kushlov — they have no cash value outside the platform except where a host withdrawal program expressly applies. Purchases are generally final except where required by law or our refund policy. Fraudulent chargebacks may result in account closure.',
+    body: 'Diamonds, gold, gifts, and similar balances are licensed digital items for use on Kushlov — they have no cash value outside the platform except where a host withdrawal program expressly applies. Purchases are generally final except where required by law or our refund policy. Razorpay processes web payments. Check your currency, total and selected pack before authorising payment. Credits are delivered to the purchasing account after capture. For missing credits, duplicate charges or disputes, contact support with the payment reference. Fraudulent chargebacks may result in account closure.',
   },
   {
     title: '6. Hosts',
@@ -69,7 +69,7 @@ export default function TermsOfServicePage() {
       title="Terms of Service"
       subtitle="The rules for using Kushlov’s dating, chat, call, and live features."
     >
-      <p className="text-sm text-white/45">Last updated: July 2026</p>
+      <p className="text-sm text-white/45">Last updated: December 2026</p>
 
       {sections.map((s) => (
         <section key={s.title}>
@@ -85,7 +85,6 @@ export default function TermsOfServicePage() {
           <a href="mailto:kushlov.com@gmail.com" className="text-brand-pink hover:underline">
             kushlov.com@gmail.com
           </a>{' '}
-          · Delhi NCR, India
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
           <Link href="/privacy">
@@ -96,6 +95,17 @@ export default function TermsOfServicePage() {
           </Link>
         </div>
       </section>
+      <div className="flex flex-wrap gap-5 text-brand-pink">
+        <Link href="/pricing">Diamond prices</Link>
+        <Link href="/refund-policy">Refunds and cancellations</Link>
+        <Link href="/shipping-policy">Digital delivery</Link>
+      </div>
+      <p>
+        <Link className="text-brand-pink underline" href="/contact#grievance">
+          Contact the Grievance Officer
+        </Link>{' '}
+        for complaints or to request a review.
+      </p>
     </MarketingContentPage>
   );
 }

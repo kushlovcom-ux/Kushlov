@@ -10,7 +10,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
           <Logo size={36} />
         </Link>
         <Link
-          href="/login?next=/contact"
+          href="/contact"
           className="flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium text-white/70 transition-colors hover:bg-white/5 hover:text-white"
         >
           <Mail className="h-4 w-4" />
