@@ -37,8 +37,17 @@ export class RazorpayPaymentProvider implements PaymentProvider {
         process.env.VERCEL_ENV !== 'production') ||
       !env.RAZORPAY_KEY_SECRET ||
       !env.RAZORPAY_WEBHOOK_SECRET?.trim() ||
-      env.RAZORPAY_WEBHOOK_SECRET === env.RAZORPAY_KEY_SECRET
+      env.RAZORPAY_WEBHOOK_SECRET.trim() === env.RAZORPAY_KEY_SECRET
     ) {
+      console.error('Razorpay configuration rejected', {
+        mode: env.RAZORPAY_MODE,
+        modeMatchesKey: Boolean(env.RAZORPAY_KEY_ID?.startsWith('rzp_' + env.RAZORPAY_MODE + '_')),
+        validKeyFormat: /^rzp_(test|live)_[A-Za-z0-9]+$/.test(env.RAZORPAY_KEY_ID ?? ''),
+        production: process.env.VERCEL_ENV === 'production',
+        hasApiSecret: Boolean(env.RAZORPAY_KEY_SECRET),
+        hasWebhookSecret: Boolean(env.RAZORPAY_WEBHOOK_SECRET?.trim()),
+        reusedSecret: env.RAZORPAY_WEBHOOK_SECRET?.trim() === env.RAZORPAY_KEY_SECRET,
+      });
       throw new Error('Check Razorpay mode, API credentials and separate webhook secret');
     }
     this.client = new Razorpay({

@@ -66,7 +66,13 @@ const EnvSchema = z.object({
   FIREBASE_PRIVATE_KEY: z.string().optional(),
 });
 
-const parsed = EnvSchema.safeParse(process.env);
+// Ignore surrounding clipboard whitespace. Preserve the exact webhook signing secret.
+const paymentKeys = {
+  RAZORPAY_MODE: process.env.RAZORPAY_MODE?.trim(),
+  RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID?.trim(),
+  RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET?.trim(),
+};
+const parsed = EnvSchema.safeParse({ ...process.env, ...paymentKeys });
 
 if (!parsed.success) {
   // eslint-disable-next-line no-console
@@ -108,8 +114,8 @@ export const env = parsed.success
       STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY,
       STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET,
       RAZORPAY_MODE: 'test' as const,
-      RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID,
-      RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET,
+      RAZORPAY_KEY_ID: paymentKeys.RAZORPAY_KEY_ID,
+      RAZORPAY_KEY_SECRET: paymentKeys.RAZORPAY_KEY_SECRET,
       RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET,
       RATE_LIMIT_WINDOW_MS: 900_000,
       RATE_LIMIT_MAX: 2000,

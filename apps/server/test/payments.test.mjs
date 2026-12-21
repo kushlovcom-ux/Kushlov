@@ -16,7 +16,7 @@ Object.assign(process.env, {
   MONGODB_URI: 'mongodb://127.0.0.1/payments_test',
   PAYMENT_PROVIDER: 'razorpay',
   RAZORPAY_MODE: 'test',
-  RAZORPAY_KEY_ID: 'rzp_test_local',
+  RAZORPAY_KEY_ID: ' rzp_test_local\r\n',
   RAZORPAY_KEY_SECRET: 'fixture',
   RAZORPAY_WEBHOOK_SECRET: 'hook',
 });
@@ -45,6 +45,7 @@ test('explicit test and live mode, signed order and raw webhook verification', a
   const { env } = await import('../src/config/env.ts');
   const { RazorpayPaymentProvider } = await import('../src/services/payment/razorpay.provider.ts');
   const key = env.RAZORPAY_KEY_ID;
+  assert.equal(key, 'rzp_test_local');
   try {
     env.RAZORPAY_KEY_ID = 'rzp_live_fixture';
     assert.throws(() => new RazorpayPaymentProvider());
