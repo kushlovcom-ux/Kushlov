@@ -4,114 +4,148 @@ import { api, apiError } from '@/lib/api';
 import { useLogin } from '@/hooks/use-auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { useState } from 'react';
-export function SmsLogin({ link = false }: { link?: boolean }) {
-  const [open, setOpen] = useState(!link),
-    [phone, setPhone] = useState(''),
+import { useEffect, useState } from 'react';
+import { useEnrollment, type Result, type Draft } from '@/store/enrollment';
+import { useAuthResult } from '@/hooks/use-auth';
+export function SmsLogin({
+  mode = 'login',
+  onCancel,
+}: {
+  mode?: 'add' | 'link' | 'login';
+  onCancel?: () => void;
+}) {
+  const draft = useEnrollment((s) => s.draft),
+    save = useEnrollment((s) => s.save);
+  const [value, setValue] = useState(''),
     [code, setCode] = useState(''),
-    [sent, setSent] = useState(false),
-    [busy, setBusy] = useState(false);
-  const login = useLogin();
-  const input = phone.trim();
-  const email = !link && input.includes('@');
-  const destination = email ? { email: input } : { phone: input.replace(/\s/g, '') };
+    [busy, setBusy] = useState(false),
+    [sent, setSent] = useState(0),
+    [remaining, count] = useState(0);
+  const isEmail = value.includes('@');
+  const dest = isEmail ? { email: value.trim() } : { phone: value.replace(/\s/g, '') };
+  const label =
+    mode === 'add'
+      ? draft?.phone
+        ? 'Email address'
+        : 'Mobile number (+91)'
+      : mode === 'link'
+        ? 'Existing account email or mobile'
+        : 'Email or mobile number';
   const hint = sent
-    ? (email
-        ? 'If registered, ' + input + ' will receive a code.'
-        : 'Enter the code sent to ' + input + '.') + ' Codes expire in 5 minutes.'
-    : link
-      ? 'Verify your number to sign in by SMS.'
-      : 'Use your registered email or Indian mobile number. New numbers create a new account.';
-  const action = sent ? (link ? 'Verify and link' : 'Verify and continue') : 'Send OTP';
-  async function submit() {
+    ? 'Enter the code sent to ' +
+      (isEmail ? value[0] + '•••@' + value.split('@')[1] : '+91 •••••• ' + value.slice(-4)) +
+      '. It expires in 5 minutes.'
+    : mode === 'link'
+      ? 'Verify your existing account to link this sign-in method.'
+      : mode === 'add'
+        ? 'Verify this contact to use it for sign-in.'
+        : 'Enter an email or Indian mobile number. New here? Finish registration after verification.';
+  const action = sent ? (mode === 'link' ? 'Verify and link' : 'Verify and continue') : 'Send OTP';
+  useEffect(() => {
+    if (!sent) return;
+    const until = sent + 60000;
+    count(60);
+    const timer = setInterval(
+      () => count(Math.max(0, Math.ceil((until - Date.now()) / 1000))),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, [sent]);
+  const login = useLogin().mutateAsync,
+    receive = useAuthResult();
+  const post = async (path: string, body: unknown) => (await api.post(path, body)).data.data;
+
+  async function submit(resend = false) {
+    const verify = sent && !resend;
     if (busy) return;
     setBusy(true);
     try {
-      if (!sent) {
-        await api.post(
-          link ? '/auth/sms/link/request' : email ? '/auth/email-otp/request' : '/auth/sms/request',
-          destination,
-        );
-        setSent(true);
-      } else if (link) {
-        await api.post('/auth/sms/link/verify', { ...destination, code });
-        toast.success('Mobile number linked');
-        setOpen(false);
-        setSent(false);
-        setCode('');
-        setPhone('');
-      } else await login.mutateAsync({ ...destination, code });
+      if (mode === 'login') {
+        if (verify) {
+          await login({ ...dest, code });
+          return;
+        }
+        await post(isEmail ? '/auth/email-otp/request' : '/auth/sms/request', dest);
+      } else if (draft) {
+        const result = await post('/auth/enroll/contact', {
+          ticket: draft.ticket,
+          mode,
+          step: verify ? 'verify' : 'request',
+          ...dest,
+          code,
+        });
+        if (verify) {
+          if (mode === 'link') receive(result as Result);
+          else save({ ...draft, ...(result as Pick<Draft, 'email' | 'phone'>) });
+          onCancel?.();
+          return;
+        }
+      }
+      setCode('');
+      setSent(Date.now());
     } catch (e) {
-      if (link || !sent) toast.error(apiError(e));
+      if (!verify || mode !== 'login') toast.error(apiError(e));
     } finally {
       setBusy(false);
     }
   }
   function reset() {
-    setSent(false);
+    setSent(0);
     setCode('');
   }
-
   return (
-    <div className="my-4 space-y-3">
-      {link && (
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full"
-          disabled={busy}
-          onClick={() => setOpen(!open)}
-        >
-          {open ? 'Cancel SMS verification' : 'Link mobile number'}
+    <form
+      className="my-4 space-y-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <p className="text-sm text-muted-foreground">{hint}</p>
+      {sent ? (
+        <Input
+          key="code"
+          autoFocus
+          aria-label="Six-digit code"
+          placeholder="Six-digit code"
+          autoComplete="one-time-code"
+          inputMode="numeric"
+          required
+          pattern="[0-9]{6}"
+          value={code}
+          maxLength={6}
+          onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+        />
+      ) : (
+        <Input
+          key="value"
+          autoCapitalize="none"
+          aria-label={label}
+          placeholder={label}
+          required
+          autoComplete="username"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      )}
+      <Button className="w-full" type="submit" loading={busy}>
+        {action}
+      </Button>
+      {!!sent && (
+        <button type="button" className="text-sm underline" onClick={reset}>
+          {remaining ? 'Change contact • Resend in ' + remaining + 's' : 'Change contact'}
+        </button>
+      )}
+      {!!sent && !remaining && (
+        <Button variant="outline" type="button" disabled={busy} onClick={() => void submit(true)}>
+          Resend OTP
         </Button>
       )}
-      {open && (
-        <form
-          className="space-y-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-        >
-          <p className="text-sm text-muted-foreground">{hint}</p>
-          {sent ? (
-            <Input
-              key="otp"
-              aria-label="Six-digit code"
-              placeholder="Six-digit code"
-              required
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-            />
-          ) : (
-            <Input
-              key="phone"
-              aria-label={link ? 'Mobile number (+91)' : 'Email or mobile number'}
-              placeholder={link ? 'Mobile number (+91)' : 'Email or mobile number'}
-              required
-              type={link ? 'tel' : 'text'}
-              autoComplete={link ? 'tel-national' : 'username'}
-              autoCapitalize="none"
-              maxLength={link ? 10 : 254}
-              disabled={busy}
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-            />
-          )}
-          <Button type="submit" disabled={busy} className="w-full">
-            {busy ? 'Please wait…' : action}
-          </Button>
-          {sent && (
-            <button type="button" className="text-sm underline" disabled={busy} onClick={reset}>
-              Go back or resend after 60 seconds
-            </button>
-          )}
-        </form>
+      {onCancel && (
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
       )}
-    </div>
+    </form>
   );
 }

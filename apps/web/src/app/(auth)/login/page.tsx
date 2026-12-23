@@ -44,7 +44,7 @@ export default function LoginPage() {
             : null;
         if (
           next &&
-          next.startsWith('/') &&
+          /^\/(?![\\/])/.test(next) &&
           !next.startsWith('/login') &&
           !next.startsWith('/admin')
         ) {

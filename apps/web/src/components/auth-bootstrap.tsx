@@ -1,5 +1,6 @@
 'use client';
 
+import { acceptDraft, type Result } from '@/store/enrollment';
 import { useEffect } from 'react';
 import { DEFAULT_COUNTRY } from '@kushlov/utils';
 import { api, refreshAccessToken } from '@/lib/api';
@@ -25,16 +26,17 @@ export function AuthBootstrap() {
         if (isFirebaseClientConfigured()) {
           try {
             const firebaseIdToken = await completeGoogleRedirectIfPresent();
-            if (firebaseIdToken && !cancelled) {
+            if (firebaseIdToken && !cancelled && !store.accessToken) {
               const res = await api.post('/auth/google', {
                 idToken: firebaseIdToken,
                 country: store.user?.country ?? DEFAULT_COUNTRY,
               });
-              const data = res.data.data as {
-                user: Parameters<typeof store.setAuth>[0];
-                accessToken: string;
-                refreshToken: string;
-              };
+              const data = res.data.data as Result;
+              acceptDraft(data);
+              if ('ticket' in data) {
+                window.location.replace('/register');
+                return;
+              }
               store.setAuth(data.user, data.accessToken, data.refreshToken);
               return;
             }

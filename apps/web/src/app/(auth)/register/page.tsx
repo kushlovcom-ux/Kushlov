@@ -1,308 +1,270 @@
 'use client';
-
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Suspense, useState, useEffect } from 'react';
-import { useSearchParams } from 'next/navigation';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { ArrowLeft, Camera, Heart, Radio } from 'lucide-react';
+import { Camera } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import { Gender } from '@kushlov/types';
-import { cn, formatGender } from '@/lib/utils';
+import { formatGender } from '@/lib/utils';
+import { api, apiError } from '@/lib/api';
+import { useAuthResult } from '@/hooks/use-auth';
+import { useAuthStore } from '@/store/auth';
+import { useEnrollment, type Draft } from '@/store/enrollment';
+import { SmsLogin } from '@/components/auth/sms-login';
+import { GoogleSignInButton } from '@/components/auth/google-sign-in-button';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { PasswordInput } from '@/components/ui/password-input';
-import { Label } from '@/components/ui/label';
 import { CountrySelect } from '@/components/ui/country-select';
-import { useRegister } from '@/hooks/use-auth';
 
-const GENDER_OPTIONS = [Gender.Male, Gender.Female, Gender.NonBinary, Gender.Other] as const;
-
-const schema = z
-  .object({
-    accountType: z.enum(['user', 'host'], { required_error: 'Choose an account type' }),
-    displayName: z.string().trim().min(1, 'Display name is required').min(2, 'Tell us your name'),
-    username: z
-      .string()
-      .trim()
-      .min(1, 'Username is required')
-      .min(3, 'At least 3 characters')
-      .regex(/^[a-z0-9_]+$/i, 'Letters, numbers, underscores only'),
-    email: z.string().trim().min(1, 'Email is required').email('Enter a valid email'),
-    password: z
-      .string()
-      .min(1, 'Password is required')
-      .min(3, 'Password must be 3 to 10 characters')
-      .max(10, 'Password must be 3 to 10 characters'),
-    confirmPassword: z.string().min(1, 'Confirm password is required'),
-    country: z.string().min(1, 'Country is required').min(2, 'Select your country'),
-    gender: z.nativeEnum(Gender, { errorMap: () => ({ message: 'Gender is required' }) }),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: 'Passwords do not match',
-    path: ['confirmPassword'],
-  });
-
-type Form = z.infer<typeof schema>;
-
-function RegisterForm() {
-  const searchParams = useSearchParams();
-  const initialType = searchParams.get('type') === 'host' ? 'host' : 'user';
-  const registerMut = useRegister();
-  const [accountType, setAccountType] = useState<'user' | 'host'>(initialType);
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [photoPreview, setPhotoPreview] = useState('');
-  const [photoError, setPhotoError] = useState('');
-
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    watch,
-    formState: { errors },
-  } = useForm<Form>({
-    resolver: zodResolver(schema),
-    defaultValues: {
-      accountType: initialType,
-      displayName: '',
-      username: '',
-      email: '',
-      password: '',
-      confirmPassword: '',
-      country: '',
-    },
-  });
-
+export default function Register() {
+  const draft = useEnrollment((s) => s.draft);
+  const token = useAuthStore((s) => s.accessToken);
+  const router = useRouter();
+  const [ready, set] = useState(false);
   useEffect(() => {
-    setAccountType(initialType);
-    setValue('accountType', initialType);
-  }, [initialType, setValue]);
-
-  const selectType = (type: 'user' | 'host') => {
-    setAccountType(type);
-    setValue('accountType', type);
-  };
-
-  const country = watch('country');
-  const gender = watch('gender');
-
-  const onPhoto = (file: File | undefined) => {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setPhotoError('Choose an image file');
-      return;
-    }
-    setPhoto(file);
-    setPhotoError('');
-    setPhotoPreview(URL.createObjectURL(file));
-  };
-
+    Promise.resolve(useEnrollment.persist.rehydrate()).finally(() => set(true));
+  }, []);
+  useEffect(() => {
+    if (token) router.replace('/discover');
+  }, [token, router]);
+  if (!ready || token) return null;
+  if (draft) return <Details key={draft.ticket} draft={draft} />;
   return (
-    <div>
-      <Link
-        href="/"
-        className="mb-6 inline-flex items-center gap-2 text-sm text-white/50 transition-colors hover:text-white"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Back to homepage
-      </Link>
-
+    <div className="space-y-5">
       <h1 className="text-2xl font-bold">Create your account</h1>
-      <p className="mt-1 text-sm text-white/50">
-        All fields are required. Choose how you want to join Kushlov.
-      </p>
-
-      <p className="mt-6 text-sm font-medium">
-        Account type <span className="text-brand-pink">*</span>
-      </p>
-      <div className="mt-2 grid grid-cols-2 gap-3">
-        <button
-          type="button"
-          onClick={() => selectType('user')}
-          className={cn(
-            'rounded-2xl border p-4 text-left transition-all',
-            accountType === 'user'
-              ? 'border-brand-pink/60 bg-brand-pink/10 ring-1 ring-brand-pink/40'
-              : 'border-white/10 bg-white/5 hover:border-white/20',
-          )}
-        >
-          <Heart className={cn('h-6 w-6', accountType === 'user' ? 'text-brand-pink' : 'text-white/40')} />
-          <p className="mt-2 font-semibold">Normal User</p>
-          <p className="mt-0.5 text-xs text-white/45">Match, chat, call & discover</p>
-        </button>
-        <button
-          type="button"
-          onClick={() => selectType('host')}
-          className={cn(
-            'rounded-2xl border p-4 text-left transition-all',
-            accountType === 'host'
-              ? 'border-brand-orange/60 bg-brand-orange/10 ring-1 ring-brand-orange/40'
-              : 'border-white/10 bg-white/5 hover:border-white/20',
-          )}
-        >
-          <Radio className={cn('h-6 w-6', accountType === 'host' ? 'text-brand-orange' : 'text-white/40')} />
-          <p className="mt-2 font-semibold">Host User</p>
-          <p className="mt-0.5 text-xs text-white/45">Go live, earn coins & get verified</p>
-        </button>
-      </div>
-
+      <SmsLogin />
+      <GoogleSignInButton />
+      <Link className="block text-center text-sm text-brand-pink" href="/login">
+        Already registered? Log in
+      </Link>
+    </div>
+  );
+}
+function Details({ draft: d }: { draft: Draft }) {
+  const complete = d.status === 'PROFILE_COMPLETION_REQUIRED';
+  const [mode, setMode] = useState<'add' | 'link'>();
+  const [busy, setBusy] = useState(false),
+    [country, setCountry] = useState(d.country || 'India');
+  const [photo, setPhoto] = useState<File>(),
+    [preview, setPreview] = useState(d.picture);
+  const [showPassword, toggle] = useState(false);
+  const receive = useAuthResult(),
+    save = useEnrollment((s) => s.save);
+  useEffect(() => {
+    const t = setTimeout(
+      () => {
+        save(null);
+        toast.error('Verification expired. Please start again.');
+      },
+      Math.max(0, Date.parse(d.expires) - Date.now()),
+    );
+    return () => clearTimeout(t);
+  }, [d.expires, save]);
+  useEffect(
+    () => () => {
+      if (preview?.startsWith('blob:')) URL.revokeObjectURL(preview);
+    },
+    [preview],
+  );
+  return (
+    <div className="space-y-5">
+      <h1 className="text-2xl font-bold">
+        {complete ? 'Complete your profile' : 'Create your account'}
+      </h1>
+      {complete ? (
+        <p className="text-sm text-muted-foreground">
+          Confirm your details to continue with your existing account.
+        </p>
+      ) : (
+        <>
+          <div className="rounded-xl bg-white/5 p-4 text-sm space-y-2">
+            {[d.phone, d.email].filter(Boolean).map((v) => (
+              <p key={v}>
+                {v} <span className="text-emerald-400">✓ Verified</span>
+              </p>
+            ))}
+            {!mode && (!d.phone || !d.email) && (
+              <button className="text-brand-pink" onClick={() => setMode('add')}>
+                + Add {d.phone ? 'email address' : 'mobile number'} (optional)
+              </button>
+            )}
+            {!mode && (
+              <button
+                type="button"
+                className="block text-xs text-white/60 hover:text-white/90 focus-visible:underline"
+                onClick={() => setMode('link')}
+              >
+                Link to existing account
+              </button>
+            )}
+          </div>
+          {mode && <SmsLogin mode={mode} onCancel={() => setMode(undefined)} />}
+        </>
+      )}
       <form
-        noValidate
-        onSubmit={(e) => {
-          if (!photo) setPhotoError('Profile photo is required');
-          else setPhotoError('');
-          void handleSubmit(({ confirmPassword: _, ...v }) => {
-            if (!photo) return;
-            registerMut.mutate({ ...v, avatar: photo });
-          })(e);
+        hidden={!!mode}
+        className="space-y-4 text-sm"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (busy) return;
+          const form = new FormData(e.currentTarget);
+          form.set('ticket', d.ticket);
+          form.set('country', country);
+          if (photo) form.set('avatar', photo);
+          form.set('usePicture', preview ? 'yes' : 'no');
+          setBusy(true);
+          try {
+            receive((await api.post('/auth/register', form)).data.data);
+          } catch (e) {
+            toast.error(apiError(e));
+          } finally {
+            setBusy(false);
+          }
         }}
-        className="mt-6 space-y-4"
       >
-        <input type="hidden" {...register('accountType')} />
-        <input type="hidden" {...register('gender')} />
-
-        <div className="space-y-1.5">
-          <Label>
-            Profile photo <span className="text-brand-pink">*</span>
-          </Label>
+        {!complete && (
           <div className="flex items-center gap-4">
-            <label className="relative cursor-pointer">
-              <span className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/5">
-                {photoPreview ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img src={photoPreview} alt="" className="h-full w-full object-cover" />
+            <label className="group flex cursor-pointer items-center gap-4">
+              <span className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/15 bg-white/5 group-hover:border-brand-pink group-focus-within:ring-2 group-focus-within:ring-brand-pink">
+                {preview ? (
+                  <img alt="Profile preview" className="h-full w-full object-cover" src={preview} />
                 ) : (
-                  <Camera className="h-7 w-7 text-white/40" />
+                  <Camera className="h-7 w-7 text-white/40" aria-hidden />
                 )}
+              </span>
+              <span className="space-y-1">
+                <span className="block font-medium">
+                  {preview ? 'Change photo' : 'Profile photo'}
+                </span>
+                <span className="block text-xs text-white/60">
+                  {preview ? 'Tap to replace' : 'Optional · Tap to add'}
+                </span>
               </span>
               <input
                 type="file"
                 accept="image/*"
-                hidden
-                onChange={(e) => onPhoto(e.target.files?.[0])}
+                className="sr-only"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    setPhoto(file);
+                    setPreview(URL.createObjectURL(file));
+                  }
+                  e.target.value = '';
+                }}
               />
             </label>
-            <p className="text-xs text-white/45">
-              Upload a clear photo of you. This is shown on your profile everywhere.
-            </p>
-          </div>
-          {photoError && <p className="text-xs text-red-400">{photoError}</p>}
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="displayName">
-            Display name <span className="text-brand-pink">*</span>
-          </Label>
-          <Input id="displayName" placeholder="Alex Rivera" required {...register('displayName')} />
-          {errors.displayName && <p className="text-xs text-red-400">{errors.displayName.message}</p>}
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="username">
-            Username <span className="text-brand-pink">*</span>
-          </Label>
-          <Input id="username" placeholder="alexr" required {...register('username')} />
-          {errors.username && <p className="text-xs text-red-400">{errors.username.message}</p>}
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="country">
-            Country <span className="text-brand-pink">*</span>
-          </Label>
-          <CountrySelect
-            id="country"
-            value={country ?? ''}
-            onChange={(v) => setValue('country', v, { shouldValidate: true })}
-            required
-            placeholder="Select your country"
-          />
-          {errors.country && <p className="text-xs text-red-400">{errors.country.message}</p>}
-          <p className="text-xs text-white/40">
-            India shows prices in ₹; other countries show $.
-          </p>
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="email">
-            Email <span className="text-brand-pink">*</span>
-          </Label>
-          <Input id="email" type="email" placeholder="you@example.com" required {...register('email')} />
-          {errors.email && <p className="text-xs text-red-400">{errors.email.message}</p>}
-        </div>
-        <div className="space-y-1.5">
-          <Label>
-            Gender <span className="text-brand-pink">*</span>
-          </Label>
-          <div className="grid grid-cols-2 gap-2">
-            {GENDER_OPTIONS.map((option) => (
+            {preview && (
               <button
-                key={option}
                 type="button"
-                onClick={() => setValue('gender', option, { shouldValidate: true })}
-                className={cn(
-                  'rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors',
-                  gender === option
-                    ? 'border-brand-pink/60 bg-brand-pink/10 text-white'
-                    : 'border-white/10 bg-white/5 text-white/70 hover:border-white/20',
-                )}
+                className="text-xs text-white/60 hover:text-white"
+                onClick={() => {
+                  setPhoto(undefined);
+                  setPreview(undefined);
+                }}
               >
-                {formatGender(option)}
+                Remove
               </button>
-            ))}
+            )}
           </div>
-          {errors.gender && <p className="text-xs text-red-400">{errors.gender.message}</p>}
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="password">
-            Create Password <span className="text-brand-pink">*</span>
-          </Label>
-          <PasswordInput
-            id="password"
-            placeholder="3 to 10 characters"
-            maxLength={10}
-            required
-            {...register('password')}
-          />
-          {errors.password && <p className="text-xs text-red-400">{errors.password.message}</p>}
-        </div>
-        <div className="space-y-1.5">
-          <Label htmlFor="confirmPassword">
-            Confirm password <span className="text-brand-pink">*</span>
-          </Label>
-          <PasswordInput
-            id="confirmPassword"
-            placeholder="••••••••"
-            maxLength={10}
-            required
-            {...register('confirmPassword')}
-          />
-          {errors.confirmPassword && (
-            <p className="text-xs text-red-400">{errors.confirmPassword.message}</p>
-          )}
-        </div>
-
-        {accountType === 'host' && (
-          <p className="rounded-xl border border-brand-orange/20 bg-brand-orange/5 px-3 py-2 text-xs text-white/60">
-            Host accounts require identity verification before you can go live or receive earnings.
-          </p>
         )}
-
-        <Button type="submit" className="w-full" loading={registerMut.isPending}>
-          {accountType === 'host' ? 'Create host account' : 'Create account'}
+        <label className="block">
+          Name
+          <Input
+            name="displayName"
+            readOnly={complete && !!d.displayName}
+            autoComplete="nickname"
+            required
+            minLength={2}
+            maxLength={60}
+            defaultValue={d.displayName}
+          />
+        </label>
+        <label className="block">
+          Date of birth · 18+
+          <Input name="dob" type="date" required readOnly={!!d.dob} defaultValue={d.dob} />
+        </label>
+        {complete && d.gender ? (
+          <>
+            <input type="hidden" name="gender" value={d.gender} />
+            <p>Gender · {formatGender(d.gender as Gender)}</p>
+          </>
+        ) : (
+          <label className="block">
+            Gender
+            <select
+              name="gender"
+              required
+              className="block w-full bg-card rounded-xl border border-white/15 p-3"
+              defaultValue={d.gender || ''}
+            >
+              <option disabled value="">
+                Choose gender
+              </option>
+              {Object.values(Gender).map((g) => (
+                <option key={g} value={g}>
+                  {formatGender(g)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {complete && d.country ? (
+          <p>Country · {country}</p>
+        ) : (
+          <div>
+            Country
+            <CountrySelect value={country} onChange={setCountry} />
+          </div>
+        )}
+        {!complete && d.email && (
+          <>
+            <label className="flex gap-2">
+              <input
+                type="checkbox"
+                checked={showPassword}
+                onChange={(e) => toggle(e.target.checked)}
+              />
+              Set a password for email login (optional)
+            </label>
+            {showPassword && (
+              <PasswordInput
+                name="password"
+                required
+                minLength={10}
+                maxLength={72}
+                placeholder="10–72 characters"
+                autoComplete="new-password"
+              />
+            )}
+          </>
+        )}
+        <label className="block">
+          <input required name="terms" type="checkbox" value="yes" /> I agree to the{' '}
+          <Link className="underline" target="_blank" href="/terms">
+            Terms
+          </Link>{' '}
+          and{' '}
+          <Link className="underline" target="_blank" href="/privacy">
+            Privacy Policy
+          </Link>
+          .
+        </label>
+        <Button type="submit" className="w-full" loading={busy}>
+          {complete ? 'Save and continue' : 'Create account'}
         </Button>
       </form>
-
-      <p className="mt-6 text-center text-sm text-white/50">
-        Already have an account?{' '}
-        <Link href="/login" className="font-semibold text-brand-pink hover:underline">
-          Log in
-        </Link>
-      </p>
+      <button
+        className="text-sm underline"
+        disabled={busy}
+        onClick={() => {
+          void api.post('/auth/enroll/cancel', { ticket: d.ticket }).catch(() => undefined);
+          save(null);
+        }}
+      >
+        Cancel and start again
+      </button>
     </div>
-  );
-}
-
-export default function RegisterPage() {
-  return (
-    <Suspense fallback={<div className="text-sm text-white/50">Loading…</div>}>
-      <RegisterForm />
-    </Suspense>
   );
 }

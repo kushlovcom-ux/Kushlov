@@ -54,6 +54,7 @@ function savePos(pos: Pos) {
 
 function shouldHide(pathname: string | null): boolean {
   if (!pathname) return false;
+  if (pathname === '/register') return true;
   // Keep the floating download control clear of prices, forms and policy text.
   if (
     /^\/(about|contact|help|pricing|account-deletion|refund-policy|shipping-policy|terms|privacy|safety|cookies|host-agreement|community-guidelines|careers|support\/tickets)\/?$/.test(

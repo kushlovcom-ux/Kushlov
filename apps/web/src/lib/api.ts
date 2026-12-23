@@ -1,3 +1,4 @@
+import { acceptDraft } from '@/store/enrollment';
 import axios, { AxiosError, AxiosRequestConfig } from 'axios';
 import { API_BASE } from './env';
 import { useAuthStore } from '@/store/auth';
@@ -15,6 +16,8 @@ export const api = axios.create({
 
 function isAuthCredentialUrl(url: string): boolean {
   return (
+    url.includes('/auth/email-otp/') ||
+    url.includes('/auth/enroll/') ||
     url.includes('/auth/google') ||
     url.includes('/auth/sms/request') ||
     url.includes('/auth/sms/verify') ||
@@ -28,6 +31,7 @@ api.interceptors.request.use((config) => {
   const url = `${config.baseURL ?? ''}${config.url ?? ''}`;
   const token = useAuthStore.getState().accessToken;
   // Login/register/google send their own credentials — never a stale app JWT.
+  if (isAuthCredentialUrl(url)) config.params = { ...config.params, flow: 2 };
   if (token && !isAuthCredentialUrl(url)) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -58,10 +62,16 @@ export async function refreshAccessToken(): Promise<string | null> {
   try {
     // Use bare axios (not `api`) so a 401 on refresh never re-enters this interceptor.
     const { data } = await axios.post(
-      `${API_BASE}/auth/refresh`,
+      `${API_BASE}/auth/refresh?flow=2`,
       storedRefresh ? { refreshToken: storedRefresh } : {},
       { withCredentials: true },
     );
+    if (data?.data?.status === 'PROFILE_COMPLETION_REQUIRED') {
+      useAuthStore.getState().clear();
+      acceptDraft(data.data);
+      window.location.replace('/register');
+      return null;
+    }
     const accessToken = data?.data?.accessToken as string | undefined;
     const refreshToken = data?.data?.refreshToken as string | undefined;
     if (accessToken) {
@@ -129,11 +139,15 @@ export function apiError(err: unknown): string {
       if (wait && wait > 0) {
         const mins = Math.floor(wait / 60);
         const secs = wait % 60;
-        const waitLabel =
-          mins > 0 ? `${mins}m ${secs}s` : `${secs} second${secs === 1 ? '' : 's'}`;
+        const waitLabel = mins > 0 ? `${mins}m ${secs}s` : `${secs} second${secs === 1 ? '' : 's'}`;
         return `${FRIENDLY_429} (≈ ${waitLabel})`;
       }
       return FRIENDLY_429;
+    }
+    const errors = err.response?.data?.errors;
+    if (errors) {
+      const first = Object.values(errors).flat()[0];
+      if (typeof first === 'string') return first;
     }
     return (err.response?.data as { message?: string })?.message ?? err.message;
   }

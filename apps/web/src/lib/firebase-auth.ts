@@ -1,9 +1,4 @@
-import {
-  getRedirectResult,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut,
-} from 'firebase/auth';
+import { getRedirectResult, signInWithPopup, signInWithRedirect, signOut } from 'firebase/auth';
 import { clientEnv } from './env';
 import { getFirebaseAuth, googleProvider } from './firebase';
 
@@ -62,7 +57,7 @@ function shouldFallbackToRedirect(err: unknown): boolean {
  * Google sign-in: popup first (needs COOP same-origin-allow-popups).
  * If the popup cannot talk to this window, fall back to a full-page redirect.
  */
-export async function signInWithGooglePopup(): Promise<string> {
+export async function signInWithGooglePopup(allowRedirect = true): Promise<string> {
   const auth = getFirebaseAuth();
 
   const redirected = await completeGoogleRedirectIfPresent();
@@ -75,7 +70,7 @@ export async function signInWithGooglePopup(): Promise<string> {
     }
     return idTokenFromUser(result.user);
   } catch (err) {
-    if (shouldFallbackToRedirect(err)) {
+    if (allowRedirect && shouldFallbackToRedirect(err)) {
       await signInWithRedirect(auth, googleProvider);
       return new Promise(() => undefined);
     }
