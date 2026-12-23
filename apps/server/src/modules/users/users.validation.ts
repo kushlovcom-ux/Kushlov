@@ -2,14 +2,26 @@ import { z } from 'zod';
 import { Gender, InterestedIn } from '@kushlov/types';
 
 export const updateMeSchema = z.object({
-  displayName: z.string().min(2).max(60).optional(),
+  username: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_]{3,30}$/)
+    .refine(
+      (v) => !['admin', 'support', 'kushlov', 'moderator', 'system'].includes(v),
+      'Reserved username',
+    )
+    .optional(),
+  state: z.string().trim().max(60).optional(),
+  city: z.string().trim().max(60).optional(),
+  removeAvatar: z.boolean().optional(),
+  displayName: z.string().trim().min(2).max(60).optional(),
   bio: z.string().max(500).optional(),
   gender: z.nativeEnum(Gender).optional(),
   country: z.string().min(2).max(80).optional(),
 });
 
 export const updateProfileSchema = z.object({
-  dob: z.coerce.date().optional(),
   gender: z.nativeEnum(Gender).optional(),
   interestedIn: z.nativeEnum(InterestedIn).optional(),
   languages: z.array(z.string()).max(20).optional(),

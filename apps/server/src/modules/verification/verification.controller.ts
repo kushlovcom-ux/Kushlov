@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { VerificationStatus, VerificationStep } from '@kushlov/types';
-import { AdminInstruction, VerificationRequest } from '../../models';
+import { User, AdminInstruction, VerificationRequest } from '../../models';
 import { ApiError } from '../../utils/ApiError';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { ok, created } from '../../utils/response';
@@ -22,8 +22,13 @@ export const getMyVerification = asyncHandler(async (req: Request, res: Response
 export const submitBasic = asyncHandler(async (req: Request, res: Response) => {
   const { name, username, bio, gender, dob, languages, country } = req.body;
 
+  const applicant = await User.findById(req.user!.id).select('avatarUrl isHostApproved');
+  if (!applicant?.avatarUrl && !applicant?.isHostApproved)
+    throw ApiError.badRequest('Add a profile photo in Edit Profile before applying to host.');
   // Keep "need more info" until the host finishes the full re-verification (identity step).
-  const existing = await VerificationRequest.findOne({ user: req.user!.id }).sort({ createdAt: -1 });
+  const existing = await VerificationRequest.findOne({ user: req.user!.id }).sort({
+    createdAt: -1,
+  });
   const keepNeedMoreInfo = existing?.status === VerificationStatus.NeedMoreInfo;
 
   const request = await VerificationRequest.findOneAndUpdate(
@@ -42,9 +47,7 @@ export const submitBasic = asyncHandler(async (req: Request, res: Response) => {
         'basic.languages': languages ?? [],
         'basic.country': country,
         currentStep: VerificationStep.Documents,
-        status: keepNeedMoreInfo
-          ? VerificationStatus.NeedMoreInfo
-          : VerificationStatus.Pending,
+        status: keepNeedMoreInfo ? VerificationStatus.NeedMoreInfo : VerificationStatus.Pending,
       },
     },
     { upsert: true, new: true, setDefaultsOnInsert: true },
@@ -62,8 +65,7 @@ export const submitDocuments = asyncHandler(async (req: Request, res: Response) 
   if (!govId) throw ApiError.badRequest('Government ID is required');
 
   // PDFs must use Cloudinary "raw" so admins can open/preview them (not as broken images).
-  const govOpts =
-    govId.mimetype === 'application/pdf' ? { resource_type: 'raw' as const } : {};
+  const govOpts = govId.mimetype === 'application/pdf' ? { resource_type: 'raw' as const } : {};
   const govMedia = await uploadBuffer(govId, `verification/${req.user!.id}/documents`, govOpts);
   request.documents.governmentId = { url: govMedia.url, publicId: govMedia.publicId };
 
@@ -100,10 +102,11 @@ export const submitIdentity = asyncHandler(async (req: Request, res: Response) =
   if (!video) throw ApiError.badRequest('A live verification video is required');
 
   // Guard against oversized payloads that OOM the process (seen as ERR_CONNECTION_RESET).
-  const totalBytes =
-    selfies.reduce((sum, f) => sum + (f.size || 0), 0) + (video.size || 0);
+  const totalBytes = selfies.reduce((sum, f) => sum + (f.size || 0), 0) + (video.size || 0);
   if (totalBytes > 45 * 1024 * 1024) {
-    throw ApiError.badRequest('Verification media is too large. Record a shorter video (under 15s) and retry.');
+    throw ApiError.badRequest(
+      'Verification media is too large. Record a shorter video (under 15s) and retry.',
+    );
   }
 
   const instructions: string[] = Array.isArray(req.body.instructions)

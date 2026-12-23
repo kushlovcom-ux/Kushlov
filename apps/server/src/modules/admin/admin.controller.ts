@@ -42,7 +42,11 @@ import { notify } from '../../services/notification.service';
 import { uploadBuffer } from '../../services/media.service';
 import { closeRoom } from '../../services/livekit.service';
 import { purgeUserCompletely } from '../../services/user-purge.service';
-import { PRESENCE_ONLINE_MS, sweepStalePresence, onlineUserFilter } from '../../services/presence.service';
+import {
+  PRESENCE_ONLINE_MS,
+  sweepStalePresence,
+  onlineUserFilter,
+} from '../../services/presence.service';
 import { creditDiamonds, spendDiamonds } from '../../services/wallet.service';
 
 // --------------------------------------------------------------------------
@@ -176,7 +180,15 @@ export const listUsers = asyncHandler(async (req: Request, res: Response) => {
     );
   }
 
-  return ok(res, buildPaginated(items.map((u) => (u as any).toPublic()), page, limit, total));
+  return ok(
+    res,
+    buildPaginated(
+      items.map((u) => (u as any).toPublic(true)),
+      page,
+      limit,
+      total,
+    ),
+  );
 });
 
 /** GET /admin/users/:id — full admin user detail (wallet + location read-only). */
@@ -213,7 +225,7 @@ export const getUserAdmin = asyncHandler(async (req: Request, res: Response) => 
     'Location not set';
 
   return ok(res, {
-    user: (user as any).toPublic(),
+    user: (user as any).toPublic(true),
     wallet: {
       diamonds: wallet?.diamonds ?? 0,
       gold: wallet?.gold ?? 0,
@@ -238,7 +250,10 @@ export const getUserAdmin = asyncHandler(async (req: Request, res: Response) => 
   });
 });
 
-function assertCanModerateUser(actor: { role: Role }, target: { role: Role; isSubadmin?: boolean }) {
+function assertCanModerateUser(
+  actor: { role: Role },
+  target: { role: Role; isSubadmin?: boolean },
+) {
   if (target.role === Role.Admin) throw ApiError.forbidden('Cannot modify an admin account');
   if (target.isSubadmin && actor.role !== Role.Admin) {
     throw ApiError.forbidden('Cannot modify a subadmin');
@@ -319,7 +334,7 @@ export const updateUserAdmin = asyncHandler(async (req: Request, res: Response) 
     await profile.save();
   }
 
-  return ok(res, (user as any).toPublic(), 'User updated');
+  return ok(res, (user as any).toPublic(true), 'User updated');
 });
 
 export const updateUserStatus = asyncHandler(async (req: Request, res: Response) => {
@@ -349,7 +364,7 @@ export const updateUserStatus = asyncHandler(async (req: Request, res: Response)
   if (status !== AccountStatus.Active) user.tokenVersion += 1; // force logout everywhere
   await user.save();
 
-  return ok(res, (user as any).toPublic(), `User ${status}`);
+  return ok(res, (user as any).toPublic(true), `User ${status}`);
 });
 
 export const deleteUser = asyncHandler(async (req: Request, res: Response) => {
@@ -426,7 +441,7 @@ export const setSubadmin = asyncHandler(async (req: Request, res: Response) => {
     );
     const fresh = await User.findById(user._id);
     if (!fresh) throw ApiError.notFound('User not found');
-    return ok(res, (fresh as any).toPublic(), 'Subadmin access removed');
+    return ok(res, (fresh as any).toPublic(true), 'Subadmin access removed');
   }
 
   const next = uniqueAdminSections(sections ?? []);
@@ -447,7 +462,7 @@ export const setSubadmin = asyncHandler(async (req: Request, res: Response) => {
   if (!fresh) throw ApiError.notFound('User not found');
   return ok(
     res,
-    (fresh as any).toPublic(),
+    (fresh as any).toPublic(true),
     wasSubadmin ? 'Subadmin access updated' : 'User is now a subadmin',
   );
 });
@@ -594,9 +609,15 @@ export const listPayments = asyncHandler(async (req: Request, res: Response) => 
 export const listTransactions = asyncHandler(async (req: Request, res: Response) => {
   const { page, limit, skip } = parsePagination(req.query);
   const type = (req.query.type as string) === 'gold' ? 'gold' : 'diamond';
-  const Model = (type === 'gold' ? GoldTransaction : DiamondTransaction) as typeof DiamondTransaction;
+  const Model = (
+    type === 'gold' ? GoldTransaction : DiamondTransaction
+  ) as typeof DiamondTransaction;
   const [items, total] = await Promise.all([
-    Model.find().sort({ createdAt: -1 }).skip(skip).limit(limit).populate('user', 'displayName username'),
+    Model.find()
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .populate('user', 'displayName username'),
     Model.countDocuments(),
   ]);
   return ok(res, buildPaginated(items, page, limit, total));
@@ -605,7 +626,11 @@ export const listTransactions = asyncHandler(async (req: Request, res: Response)
 export const listSubscriptions = asyncHandler(async (req: Request, res: Response) => {
   const { page, limit, skip } = parsePagination(req.query);
   const [items, total] = await Promise.all([
-    Subscription.find().sort({ createdAt: -1 }).skip(skip).limit(limit).populate('user', 'displayName username'),
+    Subscription.find()
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .populate('user', 'displayName username'),
     Subscription.countDocuments(),
   ]);
   return ok(res, buildPaginated(items, page, limit, total));
@@ -726,7 +751,11 @@ export const listAllLive = asyncHandler(async (req: Request, res: Response) => {
   const { page, limit, skip } = parsePagination(req.query);
   const { status } = req.query as Record<string, string>;
   const filter: Record<string, unknown> = {};
-  if (status === LiveStatus.Live || status === LiveStatus.Ended || status === LiveStatus.Scheduled) {
+  if (
+    status === LiveStatus.Live ||
+    status === LiveStatus.Ended ||
+    status === LiveStatus.Scheduled
+  ) {
     filter.status = status;
   }
   const [items, total] = await Promise.all([
@@ -758,7 +787,13 @@ export const getAdminSettings = asyncHandler(async (_req: Request, res: Response
 
 export const updateSettings = asyncHandler(async (req: Request, res: Response) => {
   const settings = await getSettings();
-  const updatable = ['goldConversionRatio', 'diamondPackages', 'withdraw', 'announcements', 'landing'];
+  const updatable = [
+    'goldConversionRatio',
+    'diamondPackages',
+    'withdraw',
+    'announcements',
+    'landing',
+  ];
   for (const key of updatable) if (key in req.body) (settings as any)[key] = req.body[key];
   if (req.body.rates && typeof req.body.rates === 'object') {
     Object.assign(settings.rates, req.body.rates);
@@ -800,7 +835,15 @@ export const listHostsAdmin = asyncHandler(async (req: Request, res: Response) =
       .limit(limit),
     User.countDocuments(filter),
   ]);
-  return ok(res, buildPaginated(items.map((u) => (u as any).toPublic()), page, limit, total));
+  return ok(
+    res,
+    buildPaginated(
+      items.map((u) => (u as any).toPublic(true)),
+      page,
+      limit,
+      total,
+    ),
+  );
 });
 
 /** PATCH /admin/hosts/:id/pricing — set per-host video/audio/message gold prices. */
@@ -818,7 +861,7 @@ export const updateHostPricing = asyncHandler(async (req: Request, res: Response
   if (audioPrice != null) user.audioPrice = Math.max(0, audioPrice);
   if (messagePrice != null) user.messagePrice = Math.max(0, messagePrice);
   await user.save();
-  return ok(res, (user as any).toPublic(), 'Host pricing updated');
+  return ok(res, (user as any).toPublic(true), 'Host pricing updated');
 });
 
 /** PATCH /admin/hosts/:id/popular — mark/unmark a user or host as popular on the homepage. */
@@ -843,7 +886,7 @@ export const updateHostPopular = asyncHandler(async (req: Request, res: Response
   if (popularSortOrder != null) user.popularSortOrder = Math.max(0, popularSortOrder);
   if (!user.isPopularHost) user.popularSortOrder = 0;
   await user.save();
-  return ok(res, (user as any).toPublic(), 'Popular profile updated');
+  return ok(res, (user as any).toPublic(true), 'Popular profile updated');
 });
 
 /** GET /admin/reviews — moderate host reviews. */
@@ -991,7 +1034,7 @@ export const listOnlineUsers = asyncHandler(async (req: Request, res: Response) 
       u.country ||
       'Location not set';
     return {
-      ...(u as any).toPublic(),
+      ...(u as any).toPublic(true),
       locationLabel,
     };
   });
@@ -1045,7 +1088,7 @@ export const grantDiamonds = asyncHandler(async (req: Request, res: Response) =>
   return ok(
     res,
     {
-      user: (target as any).toPublic(),
+      user: (target as any).toPublic(true),
       diamondsGranted: Math.floor(diamonds),
       balance: wallet.diamonds,
     },
@@ -1097,7 +1140,7 @@ export const cutDiamonds = asyncHandler(async (req: Request, res: Response) => {
   return ok(
     res,
     {
-      user: (target as any).toPublic(),
+      user: (target as any).toPublic(true),
       diamondsCut: Math.floor(diamonds),
       balance: result.diamondsLeft,
     },
@@ -1132,7 +1175,8 @@ export const listDiamondGrants = asyncHandler(async (req: Request, res: Response
         adminId: (txn.meta as any)?.adminId,
         adminEmail: (txn.meta as any)?.adminEmail,
         adminName: (txn.meta as any)?.adminName,
-        action: (txn.meta as any)?.action ?? (txn.direction === LedgerDirection.Debit ? 'cut' : 'grant'),
+        action:
+          (txn.meta as any)?.action ?? (txn.direction === LedgerDirection.Debit ? 'cut' : 'grant'),
         user: txn.user,
         createdAt: txn.createdAt,
       })),

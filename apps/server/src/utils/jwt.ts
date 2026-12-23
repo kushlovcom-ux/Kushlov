@@ -7,6 +7,7 @@ export interface JwtPayload {
   role: Role;
   tokenType: 'access' | 'refresh';
   tokenVersion?: number;
+  profileChecked?: boolean;
 }
 
 export function signAccessToken(payload: Omit<JwtPayload, 'tokenType'>): string {

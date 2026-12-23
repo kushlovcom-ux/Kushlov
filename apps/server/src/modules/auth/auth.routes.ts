@@ -1,3 +1,5 @@
+import { details, change } from './account';
+import { ApiError } from '../../utils/ApiError';
 import { Router } from 'express';
 import {
   loginLimiter,
@@ -24,11 +26,26 @@ router.post('/email-otp/request', emailOtpLimiter, ctrl.emailRequest);
 router.post('/email-otp/verify', loginLimiter, ctrl.emailVerify);
 router.post('/sms/request', smsLimiter, ctrl.smsRequest);
 router.post('/sms/verify', loginLimiter, ctrl.smsVerify);
-router.post('/sms/link/request', authenticate, smsLimiter, ctrl.smsRequest);
-router.post('/sms/link/verify', authenticate, loginLimiter, ctrl.smsVerify);
+router.post(
+  '/enroll/contact',
+  (req, res, next) =>
+    (req.body?.step === 'request' ? (req.body.email ? emailOtpLimiter : smsLimiter) : loginLimiter)(
+      req,
+      res,
+      next,
+    ),
+  ctrl.enrollContact,
+);
+router.post('/enroll/cancel', ctrl.cancelEnrollment);
+router.get('/account', authenticate, details);
+router.post('/account/change', authenticate, loginLimiter, change);
 
 router.post(
   '/register',
+  (req, _res, next) =>
+    req.query.flow === '2'
+      ? next()
+      : next(new ApiError(426, 'Update KushLov or use the website to register.')),
   registerLimiter,
   uploadImage.single('avatar'),
   validate({ body: registerSchema }),

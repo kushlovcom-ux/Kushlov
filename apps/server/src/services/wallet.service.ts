@@ -1,25 +1,19 @@
 import { ClientSession, Types } from 'mongoose';
-import {
-  DiamondTxnReason,
-  GoldTxnReason,
-  LedgerDirection,
-} from '@kushlov/types';
+import { DiamondTxnReason, GoldTxnReason, LedgerDirection } from '@kushlov/types';
 import { diamondsToGold } from '@kushlov/utils';
-import {
-  DiamondTransaction,
-  GoldTransaction,
-  Wallet,
-  IWallet,
-} from '../models';
+import { DiamondTransaction, GoldTransaction, Wallet, IWallet } from '../models';
 import { ApiError } from '../utils/ApiError';
 import { getSettings } from './settings.service';
 
 /** Ensure a wallet exists for a user (idempotent). */
-export async function ensureWallet(userId: string | Types.ObjectId): Promise<IWallet> {
+export async function ensureWallet(
+  userId: string | Types.ObjectId,
+  session?: ClientSession,
+): Promise<IWallet> {
   return Wallet.findOneAndUpdate(
     { user: userId },
     { $setOnInsert: { user: userId } },
-    { upsert: true, new: true },
+    { upsert: true, new: true, session },
   );
 }
 

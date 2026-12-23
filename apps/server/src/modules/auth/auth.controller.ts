@@ -1,15 +1,28 @@
 import { Request, Response } from 'express';
 import { AccountStatus, Role } from '@kushlov/types';
-import { DEFAULT_COUNTRY } from '@kushlov/utils';
-import { User, Profile } from '../../models';
+import mongoose from 'mongoose';
+import type { IUser } from '../../models/user.model';
+import {
+  completion,
+  pending,
+  privateUser,
+  finish,
+  realEmail,
+  ticketFor,
+  consume,
+  destination,
+  sendCode,
+  verifyCode,
+  maskPhone,
+  maskEmail,
+} from './enrollment';
+import { User } from '../../models';
 import { ApiError } from '../../utils/ApiError';
 import { asyncHandler } from '../../utils/asyncHandler';
-import { ok, created } from '../../utils/response';
+import { ok } from '../../utils/response';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../../utils/jwt';
 import { comparePassword, createResetToken, hashPassword, hashToken } from '../../utils/password';
 import { setRefreshCookie, clearRefreshCookie } from '../../utils/cookies';
-import { ensureWallet } from '../../services/wallet.service';
-import { grantWelcomeGiftIfEligible } from '../../services/welcome-gift.service';
 import { sendMail, passwordResetEmail } from '../../utils/mailer';
 import { env } from '../../config/env';
 import { logger } from '../../config/logger';
@@ -20,12 +33,15 @@ import {
   peekJwtPayload,
   verifyFirebaseIdToken,
 } from '../../config/firebase';
-import { generateUniqueUsername } from '../../services/username.service';
-import { uploadBuffer } from '../../services/media.service';
 import { requestEmail, verifyEmail, requestSms, verifySms } from './sms';
 
 function issueTokens(user: { id: string; role: Role; tokenVersion: number }) {
-  const payload = { sub: user.id, role: user.role, tokenVersion: user.tokenVersion };
+  const payload = {
+    profileChecked: true,
+    sub: user.id,
+    role: user.role,
+    tokenVersion: user.tokenVersion,
+  };
   return {
     accessToken: signAccessToken(payload),
     refreshToken: signRefreshToken(payload),
@@ -48,146 +64,135 @@ function assertAccountAllowed(user: { status: AccountStatus; suspendedUntil?: Da
   }
 }
 
-export const register = asyncHandler(async (req: Request, res: Response) => {
-  const {
-    email,
-    username,
-    displayName,
-    password,
-    accountType = 'user',
-    country,
-    gender,
-  } = req.body;
-
-  if (!req.file) throw ApiError.badRequest('Profile photo is required');
-
-  const exists = await User.findOne({ $or: [{ email }, { username }] });
-  if (exists) throw ApiError.conflict('Email or username already in use');
-
-  const isHostSignup = accountType === 'host';
-  const photo = await uploadBuffer(req.file, 'avatars/signup');
-
-  const user = await User.create({
-    email,
-    username,
-    displayName,
-    password: await hashPassword(password),
-    authProvider: 'local',
-    role: isHostSignup ? Role.Host : Role.User,
-    isHostApproved: false,
-    country,
-    gender,
-    avatarUrl: photo.url,
-  });
-  await Profile.findOneAndUpdate(
-    { user: user._id },
-    { $set: { country, gender, user: user._id } },
-    { upsert: true },
-  );
-  await ensureWallet(user._id);
-  if (!isHostSignup) {
-    await grantWelcomeGiftIfEligible(user._id);
+function requireEnrollmentClient(res: Response) {
+  if (res.req.query.flow !== '2')
+    throw new ApiError(426, 'Update KushLov or use the website to complete registration.');
+}
+export async function loginResult(res: Response, user: IUser, allowAdmin = false) {
+  if (user.role === Role.Admin && !allowAdmin)
+    throw ApiError.unauthorized('Use your usual sign-in method');
+  assertAccountAllowed(user);
+  const missing = await completion(user);
+  if (missing) {
+    requireEnrollmentClient(res);
+    clearRefreshCookie(res);
+    return ok(res, await pending({}, user, missing.profile));
   }
-
-  const tokens = issueTokens({
-    id: user._id.toString(),
-    role: user.role,
-    tokenVersion: user.tokenVersion,
-  });
+  await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
+  const tokens = issueTokens({ id: user.id, role: user.role, tokenVersion: user.tokenVersion });
   setRefreshCookie(res, tokens.refreshToken);
-  return created(
+  return ok(
     res,
-    { user: (user as any).toPublic(), ...tokens, accountType },
-    isHostSignup
-      ? 'Host account created. Complete verification to go live.'
-      : 'Registered successfully',
+    { status: 'LOGIN_SUCCESS', user: privateUser(user), ...tokens, token: tokens.accessToken },
+    'Logged in',
   );
+}
+export const register = asyncHandler(async (req, res) => {
+  const user = await finish(req.body, req.file, assertAccountAllowed);
+  return loginResult(res, user);
 });
-
-export const emailRequest = asyncHandler(async (req: Request, res: Response) => {
+export const emailRequest = asyncHandler(async (req, res) => {
   await requestEmail(req.body?.email);
-  return ok(res, null, 'If eligible, a code will arrive shortly');
+  return ok(res, null, 'Check your email');
 });
-export const emailVerify = asyncHandler(async (req: Request, res: Response) => {
+export const emailVerify = asyncHandler(async (req, res) => {
   const user = await verifyEmail(req.body?.email, req.body?.code);
-  if (!user || user.role === Role.Admin)
-    throw ApiError.unauthorized('Use your usual sign-in method');
+  if (!user) {
+    requireEnrollmentClient(res);
+    clearRefreshCookie(res);
+    return ok(res, await pending(destination({ email: req.body.email })));
+  }
   assertAccountAllowed(user);
-
-  user.lastLoginAt = new Date();
-  await user.save();
-
-  const tokens = issueTokens({
-    id: user._id.toString(),
-    role: user.role,
-    tokenVersion: user.tokenVersion,
-  });
-  setRefreshCookie(res, tokens.refreshToken);
-  return ok(res, { user: (user as any).toPublic(), ...tokens }, 'Logged in');
-});
-
-export const smsRequest = asyncHandler(async (req: Request, res: Response) => {
-  await requestSms(req.body?.phone, req.user?.id);
-  return ok(res, null, 'If eligible, a code will arrive shortly');
-});
-export const smsVerify = asyncHandler(async (req: Request, res: Response) => {
-  const verified = await verifySms(req.body?.phone, req.body?.code, req.user?.id);
-  if (req.user) return ok(res, null, 'Phone linked');
-  const username = 'user_' + crypto.randomUUID().replaceAll('-', '').slice(0, 12);
-  const user = verified.id
-    ? await User.findById(verified.id)
-    : await User.create({
-        verifiedPhone: verified.phone,
-        authProvider: 'sms',
-        username,
-        displayName: username,
-        email: username + '@phone.invalid',
-        country: DEFAULT_COUNTRY,
-        role: Role.User,
-      });
-  if (!user || user.role === Role.Admin)
-    throw ApiError.unauthorized('Use your usual sign-in method');
-  assertAccountAllowed(user);
-  const id = String(user._id);
-  if (user.authProvider === 'sms') {
-    await Profile.updateOne(
-      { user: user._id },
-      { $setOnInsert: { country: DEFAULT_COUNTRY } },
-      { upsert: true },
+  if (!user.emailVerified) {
+    await User.updateOne(
+      { _id: user._id, email: user.email },
+      { $set: { emailVerified: true, emailVerifiedAt: new Date() } },
     );
-    await ensureWallet(user._id);
-    if (!verified.id) await grantWelcomeGiftIfEligible(user._id);
+    user.emailVerified = true;
   }
-  user.lastLoginAt = new Date();
-  await user.save();
-  const tokens = issueTokens({ id, role: user.role, tokenVersion: user.tokenVersion });
-  setRefreshCookie(res, tokens.refreshToken);
-  return ok(res, { user: (user as any).toPublic(), ...tokens }, 'Logged in');
+  return loginResult(res, user);
+});
+export const smsRequest = asyncHandler(async (req, res) => {
+  await requestSms(req.body?.phone);
+  return ok(res, null, 'Check your messages');
+});
+export const smsVerify = asyncHandler(async (req, res) => {
+  const verified = await verifySms(req.body?.phone, req.body?.code);
+  if (!verified.id) {
+    requireEnrollmentClient(res);
+    clearRefreshCookie(res);
+    return ok(res, await pending({ phone: verified.phone }));
+  }
+  const user = await User.findOne({ _id: verified.id, verifiedPhone: verified.phone });
+  if (!user) throw ApiError.conflict('Number changed. Sign in again');
+  return loginResult(res, user);
 });
 
-export const login = asyncHandler(async (req: Request, res: Response) => {
-  const { email, password } = req.body;
-  const user = await User.findOne({ email }).select('+password');
-  if (!user || !user.password || !(await comparePassword(password, user.password))) {
-    if (user?.authProvider === 'sms') throw ApiError.unauthorized('Please use SMS sign-in');
-    if (user && !user.password) {
-      throw ApiError.unauthorized('This account uses Google sign-in. Please continue with Google.');
-    }
-    throw ApiError.unauthorized('Invalid credentials');
+// A second OTP either adds an unused contact to a draft or proves ownership
+// of an existing account. Linking never replaces an occupied contact slot.
+export const cancelEnrollment = asyncHandler(async (req, res) => {
+  const draft = await ticketFor(req.body?.ticket);
+  await draft.deleteOne();
+  return ok(res, null, 'Registration cancelled');
+});
+export const enrollContact = asyncHandler(async (req, res) => {
+  const { ticket, mode, step, code } = req.body;
+  const t = await ticketFor(ticket);
+  if (t.owner || !['link', 'add'].includes(mode))
+    throw ApiError.badRequest('Start registration again');
+  const d = destination(req.body);
+  const scope = mode + ':' + t._id;
+  if (step === 'request') {
+    await sendCode(d, scope);
+    return ok(res, null, 'Check your messages');
   }
-
-  assertAccountAllowed(user);
-
-  user.lastLoginAt = new Date();
-  await user.save();
-
-  const tokens = issueTokens({
-    id: user._id.toString(),
-    role: user.role,
-    tokenVersion: user.tokenVersion,
+  if (step !== 'verify') throw ApiError.badRequest('Request a verification code');
+  const id = await verifyCode(d, code, scope);
+  if (mode === 'add') {
+    if (id) throw ApiError.conflict('Already registered. Use Link to existing account.');
+    if ((d.email && t.email) || (d.phone && t.phone)) throw ApiError.conflict('Already verified');
+    const saved = await t.updateOne({ $set: d });
+    if (!saved.matchedCount) throw ApiError.conflict('Start again');
+    return ok(res, { email: maskEmail(t.email || d.email), phone: maskPhone(t.phone || d.phone) });
+  }
+  if (!id) throw ApiError.badRequest('Use a contact already registered on your account');
+  await mongoose.connection.transaction(async (session) => {
+    const proof = await consume(ticket, session);
+    const user = await User.findOne({
+      _id: id,
+      ...(d.phone ? { verifiedPhone: d.phone } : { email: d.email }),
+    })
+      .select('+verifiedPhone')
+      .session(session);
+    if (!user || user.role === Role.Admin) throw ApiError.forbidden();
+    assertAccountAllowed(user);
+    if (
+      (proof.phone && user.verifiedPhone) ||
+      (proof.email && realEmail(user.email)) ||
+      (proof.uid && user.firebaseUid)
+    )
+      throw ApiError.conflict('Sign in first and change the linked contact in your profile');
+    const set = {
+      ...(proof.phone ? { verifiedPhone: proof.phone, phoneVerifiedAt: new Date() } : {}),
+      ...(proof.email ? { email: proof.email } : {}),
+      ...(proof.email || d.email ? { emailVerified: true, emailVerifiedAt: new Date() } : {}),
+      ...(proof.uid ? { firebaseUid: proof.uid } : {}),
+    };
+    await User.updateOne({ _id: id }, { $set: set, $inc: { tokenVersion: 1 } }, { session });
   });
-  setRefreshCookie(res, tokens.refreshToken);
-  return ok(res, { user: (user as any).toPublic(), ...tokens }, 'Logged in');
+  return loginResult(res, await User.findById(id).orFail());
+});
+export const login = asyncHandler(async (req, res) => {
+  const user = await User.findOne({ email: req.body.email.trim().toLowerCase() }).select(
+    '+password',
+  );
+  if (
+    !user?.password ||
+    !realEmail(user.email) ||
+    !(await comparePassword(req.body.password, user.password))
+  )
+    throw ApiError.unauthorized('Invalid credentials');
+  return loginResult(res, user, true);
 });
 
 function extractGoogleLoginToken(req: Request): string {
@@ -223,7 +228,6 @@ export const googleLogin = asyncHandler(async (req: Request, res: Response) => {
     throw ApiError.internal('Google sign-in is not configured on the server');
   }
 
-  const { country } = req.body as { idToken?: string; country?: string };
   const idToken = extractGoogleLoginToken(req);
   if (!idToken) {
     throw ApiError.unauthorized('Firebase ID token is missing');
@@ -274,55 +278,20 @@ export const googleLogin = asyncHandler(async (req: Request, res: Response) => {
   const picture = decoded.picture;
   const emailVerified = decoded.email_verified ?? false;
 
-  if (!email) throw ApiError.badRequest('Google account has no email address');
-
-  let user = await User.findOne({ $or: [{ firebaseUid: uid }, { email }] });
-
-  if (user) {
-    assertAccountAllowed(user);
-
-    if (!user.firebaseUid) user.firebaseUid = uid;
-    if (user.authProvider === 'local' && !user.password) user.authProvider = 'google';
-    if (picture && !user.avatarUrl) user.avatarUrl = picture;
-    if (name && user.displayName === user.username) user.displayName = name;
-    user.emailVerified = emailVerified || user.emailVerified;
-    user.lastLoginAt = new Date();
-    await user.save();
-  } else {
-    const username = await generateUniqueUsername(email.split('@')[0] || name || 'user');
-    user = await User.create({
-      email,
-      username,
-      displayName: name || username,
-      avatarUrl: picture,
-      firebaseUid: uid,
-      authProvider: 'google',
-      emailVerified,
-      role: Role.User,
-      country: country || DEFAULT_COUNTRY,
-    });
-    await Profile.findOneAndUpdate(
-      { user: user._id },
-      { $set: { country: country || DEFAULT_COUNTRY, user: user._id } },
-      { upsert: true },
-    );
-    await ensureWallet(user._id);
-    await grantWelcomeGiftIfEligible(user._id);
-  }
-
-  const tokens = issueTokens({
-    id: user._id.toString(),
-    role: user.role,
-    tokenVersion: user.tokenVersion,
-  });
-  setRefreshCookie(res, tokens.refreshToken);
-
-  const payload = {
-    user: (user as any).toPublic(),
-    ...tokens,
-    token: tokens.accessToken,
-  };
-  return ok(res, payload, 'Logged in with Google');
+  if (
+    !email ||
+    !realEmail(email) ||
+    !emailVerified ||
+    decoded.firebase.sign_in_provider !== 'google.com'
+  )
+    throw ApiError.badRequest('Use a verified Google account');
+  const user = await User.findOne({ firebaseUid: uid });
+  if (user) return loginResult(res, user);
+  if (await User.exists({ email }))
+    throw ApiError.conflict('Sign in with your email first. Connect Google in Edit Profile.');
+  requireEnrollmentClient(res);
+  clearRefreshCookie(res);
+  return ok(res, await pending({ uid, email, name, picture }));
 });
 
 export const refresh = asyncHandler(async (req: Request, res: Response) => {
@@ -336,12 +305,19 @@ export const refresh = asyncHandler(async (req: Request, res: Response) => {
     throw ApiError.unauthorized('Invalid refresh token');
   }
 
-  const user = await User.findById(payload.sub).select('role status tokenVersion suspendedUntil');
+  const user = await User.findById(payload.sub);
   if (!user || user.tokenVersion !== payload.tokenVersion) {
     throw ApiError.unauthorized('Session expired');
   }
 
   assertAccountAllowed(user);
+  const incomplete = await completion(user);
+  if (incomplete) {
+    clearRefreshCookie(res);
+    if (req.query.flow !== '2')
+      throw ApiError.unauthorized('Update KushLov to complete your profile');
+    return ok(res, await pending({}, user, incomplete.profile));
+  }
 
   const tokens = issueTokens({
     id: user._id.toString(),
@@ -360,7 +336,7 @@ export const logout = asyncHandler(async (_req: Request, res: Response) => {
 export const me = asyncHandler(async (req: Request, res: Response) => {
   const user = await User.findById(req.user!.id);
   if (!user) throw ApiError.notFound('User not found');
-  return ok(res, (user as any).toPublic());
+  return ok(res, privateUser(user));
 });
 
 export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
@@ -368,8 +344,8 @@ export const forgotPassword = asyncHandler(async (req: Request, res: Response) =
     .trim()
     .toLowerCase();
   const user = await User.findOne({ email });
-  if (!user || user.authProvider === 'sms') {
-    throw ApiError.notFound('Email is not registered');
+  if (!user || !realEmail(user.email)) {
+    return ok(res, null, 'If registered, check your email');
   }
 
   const { raw, hash, expires } = createResetToken();
@@ -393,7 +369,7 @@ export const forgotPassword = asyncHandler(async (req: Request, res: Response) =
     );
   }
 
-  return ok(res, null, 'Password reset link has been sent to your email');
+  return ok(res, null, 'If registered, check your email');
 });
 
 export const resetPassword = asyncHandler(async (req: Request, res: Response) => {
@@ -405,6 +381,8 @@ export const resetPassword = asyncHandler(async (req: Request, res: Response) =>
   if (!user) throw ApiError.badRequest('Invalid or expired reset token');
 
   user.password = await hashPassword(password);
+  user.emailVerified = true;
+  user.emailVerifiedAt = new Date();
   user.passwordResetToken = undefined;
   user.passwordResetExpires = undefined;
   user.tokenVersion += 1; // invalidate all existing sessions

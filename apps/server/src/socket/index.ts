@@ -1,6 +1,6 @@
 import type { Server as HttpServer } from 'node:http';
 import { Server as IOServer, Socket } from 'socket.io';
-import { LiveStatus, SocketEvents } from '@kushlov/types';
+import { AccountStatus, LiveStatus, SocketEvents } from '@kushlov/types';
 import { getAllowedOrigins } from '../config/cors';
 import { logger } from '../config/logger';
 import { verifyAccessToken } from '../utils/jwt';
@@ -41,13 +41,23 @@ export function initSocket(httpServer: HttpServer): IOServer {
   });
   setIO(io);
 
-  io.use((socket: AuthedSocket, next) => {
+  io.use(async (socket: AuthedSocket, next) => {
     try {
       const token =
-        (socket.handshake.auth?.token as string) ||
-        (socket.handshake.query?.token as string) ||
-        '';
+        (socket.handshake.auth?.token as string) || (socket.handshake.query?.token as string) || '';
       const payload = verifyAccessToken(token);
+      if (!payload.profileChecked || payload.tokenType !== 'access')
+        return next(new Error('Refresh your session'));
+      const user = await User.findById(payload.sub).select('tokenVersion status suspendedUntil');
+      if (
+        !user ||
+        user.tokenVersion !== payload.tokenVersion ||
+        user.status === AccountStatus.Banned ||
+        user.status === AccountStatus.Deleted ||
+        (user.status === AccountStatus.Suspended &&
+          (!user.suspendedUntil || user.suspendedUntil > new Date()))
+      )
+        return next(new Error('Account unavailable'));
       socket.userId = payload.sub;
       next();
     } catch {
@@ -87,7 +97,12 @@ export function initSocket(httpServer: HttpServer): IOServer {
     socket.on(SocketEvents.MessageSend, async (payload, ack) => {
       if (!allowMessage(userId)) {
         logger.warn(
-          { event: 'socket_rate_limit', kind: 'MessageSend', userId, timestamp: new Date().toISOString() },
+          {
+            event: 'socket_rate_limit',
+            kind: 'MessageSend',
+            userId,
+            timestamp: new Date().toISOString(),
+          },
           'Socket message rate limit exceeded',
         );
         ack?.({

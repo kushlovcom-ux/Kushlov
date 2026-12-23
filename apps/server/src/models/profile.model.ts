@@ -18,6 +18,7 @@ export interface IProfile extends Document {
   interestedIn?: InterestedIn;
   languages: string[];
   country?: string;
+  state?: string;
   city?: string;
   location?: { type: 'Point'; coordinates: [number, number] };
   locationLabel?: string;
@@ -53,11 +54,12 @@ const mediaSchema = new Schema<IProfileMedia>(
 const profileSchema = new Schema<IProfile>(
   {
     user: { type: Schema.Types.ObjectId, ref: 'User', required: true, unique: true, index: true },
-    dob: Date,
+    dob: { type: Date, select: false },
     gender: { type: String, enum: Object.values(Gender) },
     interestedIn: { type: String, enum: Object.values(InterestedIn) },
     languages: { type: [String], default: [] },
     country: String,
+    state: String,
     city: String,
     location: {
       type: { type: String, enum: ['Point'], default: undefined },

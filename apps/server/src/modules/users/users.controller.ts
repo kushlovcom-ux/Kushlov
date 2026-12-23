@@ -4,8 +4,6 @@ import { buildPaginated, parsePagination } from '@kushlov/utils';
 import {
   Block,
   Conversation,
-  Follower,
-  Like,
   Notification,
   Profile,
   User,
@@ -23,8 +21,12 @@ import {
 } from '../../services/location.service';
 import { haversineKm } from '@kushlov/utils';
 import { getUserInteractionHistory } from '../../services/interaction.service';
-import { grantWelcomeGiftIfEligible } from '../../services/welcome-gift.service';
-import { PRESENCE_ONLINE_MS, sweepStalePresence, touchPresence } from '../../services/presence.service';
+import { ageAt } from '../auth/auth.validation';
+import {
+  PRESENCE_ONLINE_MS,
+  sweepStalePresence,
+  touchPresence,
+} from '../../services/presence.service';
 import { getBusyUserIds } from '../../services/call-busy.service';
 
 /** POST /users/me/push-token — store Expo push token for closed-app notifications. */
@@ -94,8 +96,7 @@ export const clearPushToken = asyncHandler(async (req: Request, res: Response) =
   await User.findByIdAndUpdate(req.user!.id, {
     $set: {
       expoPushDevices: remaining,
-      expoPushToken:
-        user.expoPushToken === token ? remaining.at(-1)?.token : user.expoPushToken,
+      expoPushToken: user.expoPushToken === token ? remaining.at(-1)?.token : user.expoPushToken,
     },
   });
   await UserDeviceToken.updateMany(
@@ -171,11 +172,13 @@ export const getUser = asyncHandler(async (req: Request, res: Response) => {
 
   await assertUsersCanConnect(req.user!.id, req.params.id);
 
-  const profile = await Profile.findOne({ user: user._id });
+  const profile = await Profile.findOne({ user: user._id }).select('+dob').lean();
   const distanceKm = await distanceBetweenUsers(req.user!.id, req.params.id);
   return ok(res, {
     user: (user as any).toPublic(),
-    profile,
+    profile: profile
+      ? { ...profile, dob: undefined, age: profile.dob ? ageAt(profile.dob) : undefined }
+      : null,
     distanceKm: distanceKm != null ? Math.round(distanceKm * 10) / 10 : null,
   });
 });
@@ -220,8 +223,13 @@ export const updateMyLocation = asyncHandler(async (req: Request, res: Response)
 
 /** PATCH /users/me — update the current user's core identity fields. */
 export const updateMe = asyncHandler(async (req: Request, res: Response) => {
-  const { displayName, bio, gender, country } = req.body;
+  const { displayName, bio, gender, country, username, state, city, removeAvatar } = req.body;
   const update: Record<string, unknown> = {};
+  if (username) {
+    if (await User.exists({ username, _id: { $ne: req.user!.id } }))
+      throw ApiError.conflict('Username is taken. Choose another.');
+    update.username = username;
+  }
   if (displayName !== undefined) update.displayName = displayName;
   if (bio !== undefined) update.bio = bio;
   if (gender !== undefined) update.gender = gender;
@@ -229,17 +237,17 @@ export const updateMe = asyncHandler(async (req: Request, res: Response) => {
 
   const user = await User.findByIdAndUpdate(
     req.user!.id,
-    { $set: update },
+    { $set: update, ...(removeAvatar ? { $unset: { avatarUrl: 1 } } : {}) },
     { new: true, runValidators: true },
   );
-  if (country !== undefined) {
+  if (country !== undefined || gender || state !== undefined || city !== undefined) {
     await Profile.findOneAndUpdate(
       { user: req.user!.id },
-      { $set: { country } },
+      { $set: { country, gender, state, city } },
       { upsert: true },
     );
   }
-  return ok(res, (user as any)?.toPublic(), 'Profile updated');
+  return ok(res, (user as any)?.toPublic(true), 'Profile updated');
 });
 
 /** GET /users/me/profile — the current user's detailed profile (created if missing). */
@@ -255,7 +263,6 @@ export const getMyProfile = asyncHandler(async (req: Request, res: Response) => 
 /** PATCH /users/me/profile — update detailed profile fields. */
 export const updateMyProfile = asyncHandler(async (req: Request, res: Response) => {
   const allowed = [
-    'dob',
     'gender',
     'interestedIn',
     'languages',
@@ -278,8 +285,7 @@ export const updateMyProfile = asyncHandler(async (req: Request, res: Response) 
     { $set: update },
     { upsert: true, new: true, runValidators: true },
   );
-  // Fallback for older accounts that registered before welcome gifts existed.
-  await grantWelcomeGiftIfEligible(req.user!.id);
+
   return ok(res, profile, 'Profile updated');
 });
 
@@ -287,12 +293,8 @@ export const updateMyProfile = asyncHandler(async (req: Request, res: Response) 
 export const uploadAvatar = asyncHandler(async (req: Request, res: Response) => {
   if (!req.file) throw ApiError.badRequest('No file provided');
   const media = await uploadBuffer(req.file, `avatars/${req.user!.id}`);
-  const user = await User.findByIdAndUpdate(
-    req.user!.id,
-    { avatarUrl: media.url },
-    { new: true },
-  );
-  return ok(res, (user as any)?.toPublic(), 'Avatar updated');
+  const user = await User.findByIdAndUpdate(req.user!.id, { avatarUrl: media.url }, { new: true });
+  return ok(res, (user as any)?.toPublic(true), 'Avatar updated');
 });
 
 /** POST /users/me/cover — upload/replace cover image. */
@@ -300,7 +302,7 @@ export const uploadCover = asyncHandler(async (req: Request, res: Response) => {
   if (!req.file) throw ApiError.badRequest('No file provided');
   const media = await uploadBuffer(req.file, `covers/${req.user!.id}`);
   const user = await User.findByIdAndUpdate(req.user!.id, { coverUrl: media.url }, { new: true });
-  return ok(res, (user as any)?.toPublic(), 'Cover updated');
+  return ok(res, (user as any)?.toPublic(true), 'Cover updated');
 });
 
 /** POST /users/me/gallery — add a photo/video to the profile gallery. */
@@ -368,9 +370,7 @@ export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
     // popular host stays discoverable while offline instead of dropping out of
     // the page entirely. Kept in `$and` because role visibility below owns
     // `$or`, and the search branch owns `$and` — those paths are exclusive.
-    userFilter.$and = [
-      { $or: [{ lastSeenAt: { $gte: onlineCutoff } }, { isPopularHost: true }] },
-    ];
+    userFilter.$and = [{ $or: [{ lastSeenAt: { $gte: onlineCutoff } }, { isPopularHost: true }] }];
   }
 
   // Visibility: normal users see hosts + users; hosts see users + other hosts. Admin is never visible.
@@ -381,10 +381,7 @@ export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
       userFilter.role = Role.Host;
       userFilter.isHostApproved = true;
     } else {
-      userFilter.$or = [
-        { role: Role.User },
-        { role: Role.Host, isHostApproved: true },
-      ];
+      userFilter.$or = [{ role: Role.User }, { role: Role.Host, isHostApproved: true }];
     }
   } else if (me.role === Role.User) {
     if (role === Role.User) {
@@ -393,18 +390,12 @@ export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
       userFilter.role = Role.Host;
       userFilter.isHostApproved = true;
     } else {
-      userFilter.$or = [
-        { role: Role.User },
-        { role: Role.Host, isHostApproved: true },
-      ];
+      userFilter.$or = [{ role: Role.User }, { role: Role.Host, isHostApproved: true }];
     }
   } else if (role && Object.values(Role).includes(role as Role) && role !== Role.Admin) {
     userFilter.role = role;
   } else {
-    userFilter.$or = [
-      { role: Role.User },
-      { role: Role.Host, isHostApproved: true },
-    ];
+    userFilter.$or = [{ role: Role.User }, { role: Role.Host, isHostApproved: true }];
   }
 
   if (gender) userFilter.gender = gender;
@@ -412,10 +403,7 @@ export const searchUsers = asyncHandler(async (req: Request, res: Response) => {
   if (isSearch) {
     const term = q.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const nameMatch = {
-      $or: [
-        { displayName: new RegExp(term, 'i') },
-        { username: new RegExp(term, 'i') },
-      ],
+      $or: [{ displayName: new RegExp(term, 'i') }, { username: new RegExp(term, 'i') }],
     };
     if (userFilter.$or) {
       userFilter.$and = [{ $or: userFilter.$or as unknown[] }, nameMatch];
@@ -511,7 +499,15 @@ export const listHosts = asyncHandler(async (req: Request, res: Response) => {
       .limit(limit),
     User.countDocuments(filter),
   ]);
-  return ok(res, buildPaginated(hosts.map((h) => (h as any).toPublic()), page, limit, total));
+  return ok(
+    res,
+    buildPaginated(
+      hosts.map((h) => (h as any).toPublic()),
+      page,
+      limit,
+      total,
+    ),
+  );
 });
 
 /** GET /users/hosts/top-rated — highest-rated approved hosts. */
@@ -537,5 +533,13 @@ export const listTopRatedHosts = asyncHandler(async (req: Request, res: Response
       .limit(limit),
     User.countDocuments(filter),
   ]);
-  return ok(res, buildPaginated(hosts.map((h) => (h as any).toPublic()), page, limit, total));
+  return ok(
+    res,
+    buildPaginated(
+      hosts.map((h) => (h as any).toPublic()),
+      page,
+      limit,
+      total,
+    ),
+  );
 });

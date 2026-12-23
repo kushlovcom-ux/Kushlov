@@ -1,28 +1,41 @@
 import { z } from 'zod';
 import { Gender } from '@kushlov/types';
 
-const password = z
+export const password = z
   .string()
-  .min(1, 'Password is required')
-  .min(3, 'Password must be 3 to 10 characters')
-  .max(10, 'Password must be 3 to 10 characters');
-
+  .min(10, 'Use at least 10 characters')
+  .max(72)
+  .refine((v) => Buffer.byteLength(v) <= 72, 'Password exceeds 72 bytes');
+export function ageAt(dob: Date, now = new Date()) {
+  const year = now.getUTCFullYear();
+  return (
+    year -
+    dob.getUTCFullYear() -
+    Number(Date.UTC(year, dob.getUTCMonth(), dob.getUTCDate()) > now.getTime())
+  );
+}
+export const birthDate = z
+  .string()
+  .regex(/^\d{4}-\d\d-\d\d$/)
+  .refine((v) => {
+    const date = new Date(v);
+    return (
+      Number.isFinite(date.getTime()) &&
+      date.toISOString().slice(0, 10) === v &&
+      ageAt(date) >= 18 &&
+      ageAt(date) <= 120
+    );
+  }, 'Enter a valid birthday. You must be at least 18.');
 export const registerSchema = z.object({
-  email: z.string().trim().min(1, 'Email is required').email(),
-  username: z
-    .string()
-    .trim()
-    .min(1, 'Username is required')
-    .min(3)
-    .max(30)
-    .regex(/^[a-z0-9_]+$/i, 'Only letters, numbers and underscores'),
-  displayName: z.string().trim().min(1, 'Display name is required').min(2).max(60),
-  password,
-  accountType: z.enum(['user', 'host'], { required_error: 'Account type is required' }),
-  country: z.string().min(1, 'Country is required').min(2, 'Select your country').max(80),
-  gender: z.nativeEnum(Gender, { errorMap: () => ({ message: 'Gender is required' }) }),
+  ticket: z.string().length(64),
+  displayName: z.string().trim().min(2).max(60),
+  gender: z.nativeEnum(Gender),
+  country: z.string().trim().min(2).max(80),
+  dob: birthDate,
+  terms: z.literal('yes'),
+  password: password.optional(),
+  usePicture: z.enum(['yes', 'no']).optional(),
 });
-
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),

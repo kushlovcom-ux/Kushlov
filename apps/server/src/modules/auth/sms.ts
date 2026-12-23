@@ -29,7 +29,7 @@ async function indexes() {
   });
   await ready;
 }
-function phoneOf(value: unknown) {
+export function phoneOf(value: unknown) {
   if (typeof value !== 'string' || !/^(?:\+91)?[6-9]\d{9}$/.test(value))
     throw ApiError.badRequest('Enter a 10-digit Indian mobile number');
   return '+91' + value.slice(-10);
@@ -114,15 +114,13 @@ async function send(
 function duplicate(e: unknown) {
   return e instanceof Error && 'code' in e && e.code === 11000;
 }
-export async function requestSms(value: unknown, owner?: string) {
+export async function requestSms(value: unknown, purpose = 'login') {
   const phone = phoneOf(value);
   const config = smsConfig();
   if (!config) throw new ApiError(503, 'SMS login is temporarily unavailable');
   await indexes();
   const link = await User.findOne({ verifiedPhone: phone }).select('_id');
-  if (owner && link && String(link._id) !== owner)
-    throw ApiError.badRequest('Number already linked. Sign in with that number instead.');
-  const scope = owner ? 'link:' + owner : 'login:' + (link ? link._id : 'new');
+  const scope = purpose + ':' + (link ? link._id : 'new');
   await issueCode(phone, scope, (code) => send(phone, code, config));
 }
 async function issueCode(key: string, scope: string, deliver: (code: string) => Promise<void>) {
@@ -165,27 +163,14 @@ async function issueCode(key: string, scope: string, deliver: (code: string) => 
   if (activation.matchedCount !== 1)
     throw new ApiError(503, 'Code could not be activated. Request a new code.');
 }
-export async function verifySms(value: unknown, code: unknown, owner?: string) {
+export async function verifySms(value: unknown, code: unknown, purpose = 'login') {
   const phone = phoneOf(value);
   const digits = typeof code === 'string' ? code.trim() : '';
   if (!/^\d{6}$/.test(digits)) throw ApiError.badRequest('Enter the six-digit code');
   await indexes();
   const link = await User.findOne({ verifiedPhone: phone }).select('_id');
-  const scope = owner ? 'link:' + owner : 'login:' + (link ? link._id : 'new');
+  const scope = purpose + ':' + (link ? link._id : 'new');
   await consumeCode(phone, scope, digits);
-  if (owner) {
-    try {
-      const result = await User.updateOne(
-        { _id: owner, $or: [{ verifiedPhone: phone }, { verifiedPhone: { $exists: false } }] },
-        { $set: { verifiedPhone: phone } },
-      );
-      if (!result.matchedCount) throw ApiError.badRequest('Account already linked');
-    } catch (e) {
-      if (duplicate(e)) throw ApiError.badRequest('Number or account already linked');
-      throw e;
-    }
-    return { id: owner };
-  }
   return { id: link ? String(link._id) : undefined, phone };
 }
 
@@ -219,17 +204,18 @@ async function consumeCode(key: string, scope: string, digits: string) {
     throw ApiError.badRequest('Code does not match. Check the latest message and try again.');
   }
 }
-async function emailAccount(value: unknown) {
+async function emailAccount(value: unknown, purpose: string) {
   const parsed = z.string().trim().max(254).email().toLowerCase().safeParse(value);
   if (!parsed.success) throw ApiError.badRequest('Enter a valid email address');
   const email = parsed.data;
+  if (email.endsWith('@phone.invalid')) throw ApiError.badRequest('Use a real email address');
   await indexes();
-  const user = await User.findOne({ email, authProvider: { $ne: 'sms' }, role: { $ne: 'admin' } });
-  return { user, email, key: 'email:' + email, scope: 'email-login:' + user?._id };
+  const user = await User.findOne({ email });
+  return { user, email, key: 'email:' + email, scope: 'email-' + purpose + ':' + user?._id };
 }
-export async function requestEmail(value: unknown) {
-  const { user, email, key, scope } = await emailAccount(value);
-  if (user)
+export async function requestEmail(value: unknown, purpose = 'login') {
+  const { user, email, key, scope } = await emailAccount(value, purpose);
+  if (user?.role !== 'admin')
     await issueCode(key, scope, async (code) => {
       try {
         await sendLoginCode(email, code);
@@ -238,8 +224,8 @@ export async function requestEmail(value: unknown) {
       }
     });
 }
-export async function verifyEmail(value: unknown, code: unknown) {
-  const { user, key, scope } = await emailAccount(value);
+export async function verifyEmail(value: unknown, code: unknown, purpose = 'login') {
+  const { user, key, scope } = await emailAccount(value, purpose);
   const digits = typeof code === 'string' ? code.trim() : '';
   if (!/^\d{6}$/.test(digits)) throw ApiError.badRequest('Enter the six-digit code');
   await consumeCode(key, scope, digits);

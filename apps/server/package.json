@@ -5,6 +5,8 @@
   "type": "module",
   "main": "dist/index.js",
   "scripts": {
+    "test:auth": "node --import tsx --test test/sms.test.mjs",
+    "audit:auth": "node --import tsx src/scripts/audit-auth.ts",
     "test:payments": "node --import tsx --test test/payments.test.mjs",
     "dev": "tsx watch src/index.ts",
     "prebuild": "pnpm -w run build:packages",

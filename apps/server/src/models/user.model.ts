@@ -8,6 +8,11 @@ export interface IUser extends Document {
   displayName: string;
   password?: string;
   authProvider: 'local' | 'google' | 'sms';
+  registrationCompletedAt?: Date;
+  termsAcceptedAt?: Date;
+  termsVersion?: string;
+  phoneVerifiedAt?: Date;
+  emailVerifiedAt?: Date;
   verifiedPhone?: string;
   firebaseUid?: string;
   emailVerified: boolean;
@@ -102,9 +107,14 @@ const userSchema = new Schema<IUser>(
       type: String,
       select: false,
       required: function requiredPassword(this: IUser) {
-        return !this.firebaseUid && this.authProvider !== 'sms';
+        return !this.emailVerified && !this.firebaseUid && this.authProvider !== 'sms';
       },
     },
+    registrationCompletedAt: Date,
+    termsAcceptedAt: Date,
+    termsVersion: String,
+    phoneVerifiedAt: Date,
+    emailVerifiedAt: Date,
     verifiedPhone: { type: String, select: false, unique: true, sparse: true },
     authProvider: { type: String, enum: ['local', 'google', 'sms'], default: 'local' },
     firebaseUid: { type: String, unique: true, sparse: true, index: true },
@@ -188,13 +198,13 @@ export function getPremiumAvatar(seed?: string, id?: string): string {
 }
 
 /** Serialize a user into the public API shape (never leaks secrets). */
-userSchema.methods.toPublic = function toPublic() {
+userSchema.methods.toPublic = function toPublic(self = false) {
   const u = this as IUser;
   const ONLINE_MS = 90_000;
   const recentlySeen = !!u.lastSeenAt && Date.now() - new Date(u.lastSeenAt).getTime() < ONLINE_MS;
   return {
     id: u._id.toString(),
-    email: u.email,
+    email: self === true && !u.email.endsWith('@phone.invalid') ? u.email : '',
     username: u.username,
     displayName: u.displayName,
     role: u.role,

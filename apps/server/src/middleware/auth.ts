@@ -1,5 +1,11 @@
 import { NextFunction, Request, Response } from 'express';
-import { AccountStatus, adminSectionForApiPath, hasAdminSection, isAdminStaff, Role } from '@kushlov/types';
+import {
+  AccountStatus,
+  adminSectionForApiPath,
+  hasAdminSection,
+  isAdminStaff,
+  Role,
+} from '@kushlov/types';
 import { ApiError } from '../utils/ApiError';
 import { verifyAccessToken } from '../utils/jwt';
 import { asyncHandler } from '../utils/asyncHandler';
@@ -24,12 +30,14 @@ export const authenticate = asyncHandler(
     } catch {
       throw ApiError.unauthorized('Invalid or expired token');
     }
+    if (!payload.profileChecked) throw ApiError.unauthorized('Please refresh your session');
     if (payload.tokenType !== 'access') throw ApiError.unauthorized('Invalid token type');
 
     const user = await User.findById(payload.sub).select(
       'role status tokenVersion suspendedUntil isSubadmin adminSections',
     );
-    if (!user) throw ApiError.unauthorized('Account not found');
+    if (!user || user.status === AccountStatus.Deleted)
+      throw ApiError.unauthorized('Account not found');
     if (user.tokenVersion !== payload.tokenVersion) {
       throw ApiError.unauthorized('Session expired, please log in again');
     }
@@ -60,6 +68,17 @@ export const optionalAuth = asyncHandler(
     if (!token) return next();
     try {
       const payload = verifyAccessToken(token);
+      if (!payload.profileChecked || payload.tokenType !== 'access') return next();
+      const current = await User.findById(payload.sub).select('status tokenVersion suspendedUntil');
+      if (
+        !current ||
+        current.tokenVersion !== payload.tokenVersion ||
+        current.status === AccountStatus.Banned ||
+        current.status === AccountStatus.Deleted ||
+        (current.status === AccountStatus.Suspended &&
+          (!current.suspendedUntil || current.suspendedUntil > new Date()))
+      )
+        return next();
       req.user = { id: payload.sub, role: payload.role, tokenVersion: payload.tokenVersion ?? 0 };
     } catch {
       /* ignore invalid token for optional routes */

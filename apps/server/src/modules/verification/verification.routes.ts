@@ -1,3 +1,4 @@
+import { ageAt } from '../auth/auth.validation';
 import { Router } from 'express';
 import { z } from 'zod';
 import { Gender } from '@kushlov/types';
@@ -14,7 +15,7 @@ const basicSchema = z.object({
   username: z.string().min(3).max(30),
   bio: z.string().max(500).optional(),
   gender: z.nativeEnum(Gender),
-  dob: z.coerce.date(),
+  dob: z.coerce.date().refine((value) => ageAt(value) >= 18, 'You must be at least 18'),
   languages: z.array(z.string()).optional(),
   country: z.string().min(2),
 });
